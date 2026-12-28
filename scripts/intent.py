@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import errno
 from contextlib import contextmanager, redirect_stdout
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -120,10 +121,51 @@ def timestamp() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def json_error_reason(msg: str) -> str:
+    """Python 的 JSON 解析说法是英文的，翻成能照着改的说法。"""
+    table = (
+        ("Expecting value", "这里缺一个值"),
+        ("Expecting property name enclosed in double quotes", "这里该写字段名，要用英文双引号"),
+        ("Expecting ',' delimiter", "这里少了一个逗号"),
+        ("Expecting ':' delimiter", "字段名后面少了冒号"),
+        ("Extra data", "大括号闭合后还有多余内容"),
+        ("Unterminated string", "引号没有闭上"),
+        ("Invalid control character", "字符串里有不能直接出现的控制字符"),
+        ("Invalid \\escape", "反斜杠转义写错了"),
+    )
+    for prefix, chinese in table:
+        if msg.startswith(prefix):
+            return chinese
+    return msg
+
+
 def read_json(path: Path) -> dict:
-    value = json.loads(path.read_text(encoding="utf-8-sig"))
+    """读一个 JSON 文件；文件不在、不是 JSON、顶层不是对象，都说清下一步做什么。
+
+    这几个原来直接把 Python 的说法丢出去：`[Errno 2] No such file or directory:
+    '/nope/e.json'`、`Expecting value: line 1 column 1 (char 0)`、
+    `Expected JSON object: …`。人都看不懂，更不知道该补哪个 flag。
+    """
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        raise ValueError(
+            f"找不到这个文件：{path}\n"
+            "  确认路径写对了；库还没建的话，先跑一次 intent init。"
+        )
+    except IsADirectoryError:
+        raise ValueError(f"这是个目录，不是 JSON 文件：{path}\n  给一个文件，比如 events/<事件 id>.json")
+    except PermissionError:
+        raise ValueError(f"没有读权限：{path}\n  换一个能读的文件，或先把权限改过来。")
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise ValueError(
+            f"这个文件不是合法 JSON：{path}（第 {error.lineno} 行第 {error.colno} 列：{json_error_reason(error.msg)}）\n"
+            "  常见原因：多写了一个逗号、引号用了中文引号、或者文件其实是空的。"
+        )
     if not isinstance(value, dict):
-        raise ValueError(f"Expected JSON object: {path}")
+        raise ValueError(f"这个 JSON 的顶层不是对象：{path}\n  要用一对大括号把字段包起来。")
     return value
 
 
@@ -1050,7 +1092,14 @@ def show_items(
 
 def safe_path(root: Path, path: Path) -> Path:
     """限制内部访问于技能根目录，并拒绝符号链接/Windows 重解析路径。"""
-    relative = path.absolute().relative_to(root)
+    try:
+        relative = path.absolute().relative_to(root)
+    except ValueError:
+        # 原来直接把 Python 的 relative_to 说法丢出去：
+        # `'/tmp/x.zip' is not in the subpath of '/tmp/p80'`。
+        raise ValueError(
+            f"这个路径在库目录之外：{path}（库是 {root}）\n  库只读写自己目录里的文件。"
+        )
     current = root
     for part in relative.parts:
         current = current / part
@@ -1060,7 +1109,10 @@ def safe_path(root: Path, path: Path) -> Path:
                 getattr(attributes, "st_file_attributes", 0)
                 & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
             ):
-                raise ValueError(f"Linked path is not allowed: {current}")
+                raise ValueError(
+                    f"这个路径是符号链接（或 Windows 重解析点），库只认真实文件：{current}\n"
+                    "  换成真实的文件/目录，别用链接指过去。"
+                )
     # macOS 的 /var 是指向 /private/var 的符号链接：根与目标都解析后再比，
     # 否则临时目录里建的库一律被判成「越界」。
     path.resolve().relative_to(root.resolve())
@@ -1720,10 +1772,21 @@ def export_files(root: Path, mode: str) -> dict[str, bytes]:
 
 
 def export_bundle(root: Path, mode: str, output: Path) -> dict:
-    output = safe_path(root, output if output.is_absolute() else root / output)
+    raw = output if output.is_absolute() else root / output
+    try:
+        raw.absolute().relative_to(root)
+    except ValueError:
+        raise ValueError(
+            f"导出包只能写在库里的 exports/ 下：现在给的是 {raw}（库是 {root}）\n"
+            "  例：intent export --mode public --out exports/intent-memory.zip"
+        )
+    output = safe_path(root, raw)
     relative = output.relative_to(root)
     if not relative.parts or relative.parts[0] != "exports":
-        raise ValueError("Write exports beneath this skill's exports/ directory")
+        raise ValueError(
+            f"导出包只能写在 exports/ 下：现在给的是 {output}（库是 {root}）\n"
+            "  例：--out exports/intent-memory.zip"
+        )
     output.parent.mkdir(parents=True, exist_ok=True)
     with write_lock(root):
         state = load_state(root)
@@ -2576,14 +2639,50 @@ def check_report(result: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def report_target(path_text: str, text: str) -> Path:
-    """--report 既可以给文件，也可以给目录：给目录就按规矩起名。"""
+def describe_os_error(error: OSError) -> str:
+    """把 errno 翻成人话：EACCES / ENOTDIR / EEXIST 混在一起时，人只看得到数字。"""
+    reason = {
+        errno.EACCES: "这一层没有写权限",
+        errno.EPERM: "这一层没有写权限",
+        errno.ENOTDIR: "路径中间那一段是文件，不是目录",
+        errno.EEXIST: "要当目录用的地方已经有同名文件",
+        errno.ENOENT: "上级目录不存在，也建不起来",
+        errno.ENOSPC: "盘满了",
+        errno.EROFS: "这个盘是只读的",
+    }.get(error.errno, error.strerror or "写不进去")
+    where = error.filename
+    return f"{where}：{reason}" if where else reason
+
+
+def report_target(path_text: str, name: str, hint: str = "testing/reports/") -> Path:
+    """--report 既可以给文件，也可以给目录：给目录就按 CI 认的规矩起名。
+
+    写不进去（父目录是文件、路径没权限）时说清是哪一段挡住了、换什么写，
+    别让 `--report /nope/r.md` 回一句 `[Errno 13] Permission denied: '/nope'`。
+    """
     target = Path(path_text).expanduser()
     as_dir = path_text.endswith(("/", os.sep)) or target.is_dir()
-    if as_dir:
-        target.mkdir(parents=True, exist_ok=True)
-        return target / report_name(text, git_user_name())
-    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if as_dir:
+            target.mkdir(parents=True, exist_ok=True)
+            return target / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        return target
+    except OSError as error:
+        raise ValueError(
+            f"报告写不进这个路径：{describe_os_error(error)}\n"
+            f"  换一个能写的路径，比如 --report {hint}"
+        )
+
+
+def write_report(target: Path, text: str) -> Path:
+    """落报告；写不进去时说这是哪一步失败，别只丢 errno。"""
+    try:
+        target.write_text(text, encoding="utf-8")
+    except OSError as error:
+        raise ValueError(
+            f"报告写不进去：{describe_os_error(error)}\n  换一个路径，或者先腾出空间。"
+        )
     return target
 
 
@@ -2977,8 +3076,12 @@ def main() -> int:
                 demo=args.demo,
             )
             if args.report:
-                target = report_target(args.report, args.text)
-                target.write_text(gate_report(result), encoding="utf-8")
+                target = report_target(
+                    args.report,
+                    report_name(args.text, git_user_name()),
+                    "testing/break-cases/",
+                )
+                write_report(target, gate_report(result))
                 result["report"] = str(target)
                 # 名字不是 CI 认的那种时，把该用的名字直接给出来，别让人交了才红。
                 if not REPORT_NAME.match(target.name):
@@ -3051,14 +3154,10 @@ def main() -> int:
             if args.text or args.workflow or args.report:
                 print(format_integration(report))
                 if args.report:
-                    target = Path(args.report).expanduser()
-                    as_dir = args.report.endswith(("/", os.sep)) or target.is_dir()
-                    if as_dir:
-                        target.mkdir(parents=True, exist_ok=True)
-                        target = target / check_report_name(git_user_name())
-                    else:
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(check_report(report), encoding="utf-8")
+                    target = report_target(
+                        args.report, check_report_name(git_user_name()), "testing/reports/"
+                    )
+                    write_report(target, check_report(report))
                     print(f"\n报告   {target}（按 testing/README.md 提交；宿主没接就留「未接」）")
                     if not re.match(r"^\d{4}-\d{2}-\d{2}-[a-z0-9]+-[a-z0-9._-]+\.md$", target.name):
                         print(f"改名   {check_report_name(git_user_name())}（CI 按文件名查日期和平台）")

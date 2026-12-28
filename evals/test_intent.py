@@ -1184,7 +1184,7 @@ class IntentTests(unittest.TestCase):
             target.symlink_to(source)
         except OSError as error:
             self.skipTest(f"Host does not permit symlink creation: {error}")
-        with self.assertRaisesRegex(ValueError, "Linked path"):
+        with self.assertRaisesRegex(ValueError, "符号链接"):
             intent.export_files(self.root, "public")
 
     def test_failed_commit_does_not_partially_supersede(self) -> None:
@@ -1497,7 +1497,11 @@ class IntentTests(unittest.TestCase):
         self.assertIn("drop-fixed-pagination", ascii_made)
         self.assertTrue(ascii_made.endswith("-annlee.md"), "署名里不能有空格和大写")
         with tempfile.TemporaryDirectory() as tmp:
-            target = intent.report_target(tmp + os.sep, "移除固定分页")
+            target = intent.report_target(
+                tmp + os.sep,
+                intent.report_name("移除固定分页", "leongaooo"),
+                "testing/break-cases/",
+            )
             self.assertEqual(target.parent, Path(tmp), "给目录就落在目录里")
             self.assertRegex(target.name, pattern)
 
