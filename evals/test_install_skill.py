@@ -175,6 +175,29 @@ class InstallSkillTest(unittest.TestCase):
         (other / "SKILL.md").write_text("---\nname: code-reviewer\n---\n", encoding="utf-8")
         self.assertEqual(self.mod.stale_copies(self.target), [])
 
+    def test_symlinked_skills_root_does_not_look_like_a_stale_copy(self):
+        """#68：技能根是软链接时，同一个目录有两个名字。
+
+        按字面路径比，会把自己认成「另有一份同名技能」，`--remove-stale`
+        就把唯一在用的那份删了。要比真实路径。
+        """
+        linked_root = Path(self.temporary.name) / "linked-skills"
+        real_root = Path(self.temporary.name) / "shared-skills"
+        real_root.mkdir()
+        try:
+            linked_root.symlink_to(real_root, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("这台机器不给普通用户建软链接")
+        target = linked_root / "intent-memory"
+        self.mod.main(["--target", str(target), "--no-backup"])
+        self.assertTrue((target / "SKILL.md").exists())
+        self.assertEqual(
+            self.mod.stale_copies(target), [],
+            "刚装的那份就在真实目录里，不能被当成旧副本",
+        )
+        self.mod.main(["--target", str(target), "--remove-stale", "--no-backup"])
+        self.assertTrue((target / "SKILL.md").exists(), "--remove-stale 不能删掉唯一在用的那份")
+
     def test_cli_subcommand_reaches_the_installer(self):
         """`intent install-skill` 得能从命令行走通，不然新用户只有 pip 没有技能目录。"""
         code = subprocess.run(

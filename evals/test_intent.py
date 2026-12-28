@@ -1174,6 +1174,21 @@ class IntentTests(unittest.TestCase):
         self.assertEqual(result["next_action"], "review_existing")
         self.assertIn("自带 demo 库", intent.format_gate(result))
 
+    def test_demo_commands_carry_the_flag_that_made_them_work(self) -> None:
+        """#70：跑自带库拼出来的命令必须带 --demo，否则照抄的人去查自己的空库。"""
+        hit = intent.gate(intent.demo_root(), "订单列表每页改成 20 条", None, 3, demo=True)
+        miss = intent.gate(intent.demo_root(), "移除固定分页，改成无限滚动", None, 3, demo=True)
+        for result in (hit, miss):
+            self.assertTrue(result["demo"])
+            line = intent.gate_cli_line(result)
+            self.assertIn("--demo", line, "demo 跑出来的命令少了 --demo")
+            self.assertIn("--demo", intent.gate_summary(result))
+            self.assertIn("--demo", intent.gate_report(result))
+        self.assertIn("--demo", intent.format_gate(miss), "漏判那句才给命令，也要带 --demo")
+        stored = intent.gate(intent.demo_root(), "订单列表每页改成 20 条", "demo-orders")
+        self.assertFalse(stored.get("demo"))
+        self.assertNotIn("--demo", intent.gate_cli_line(stored), "读自己的库不该带 --demo")
+
     def learn_flags(self, **overrides) -> argparse.Namespace:
         """命令行上能敲的那几个字段；缺省值就是一条能过校验的判断。"""
         fields = {

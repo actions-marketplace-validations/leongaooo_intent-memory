@@ -180,11 +180,22 @@ def skill_name(directory: Path) -> str | None:
     return None
 
 
+def real(path: Path) -> Path:
+    """真实路径。技能根目录常是软链接（~/.agents/skills -> 另一处），
+    同一个目录会有两个名字，按名字比会把自己判成旧副本。"""
+    import os
+
+    return Path(os.path.realpath(path))
+
+
 def stale_copies(target: Path) -> list[Path]:
     """同一个技能根目录下，换目录名之前留下的旧副本：name 一样、路径不一样。
 
     AI 宿主是按目录扫技能的，读到旧的那份就按旧说明办事——新装的那份白装。
     这件事必须说出来，但不该悄悄删别人的目录，所以默认只报、`--remove-stale` 才清。
+
+    比对一律走真实路径：技能根是软链接时（#68），按字面路径比会把刚装的那份
+    认成「另有一个同名的」，`--remove-stale` 就把唯一在用的那份删了。
     """
     name = skill_name(SOURCE)
     if not name:
@@ -192,9 +203,10 @@ def stale_copies(target: Path) -> list[Path]:
     root = target.parent
     if not root.is_dir():
         return []
+    target_real = real(target)
     found = []
     for candidate in sorted(root.iterdir()):
-        if not candidate.is_dir() or candidate.resolve() == target:
+        if not candidate.is_dir() or real(candidate) == target_real:
             continue
         if (candidate / "SKILL.md").exists() and skill_name(candidate) == name:
             found.append(candidate)
@@ -257,6 +269,11 @@ def install(
             archive = backup(copy, copy.name)
             if archive:
                 print(f"data/ 已备份到 {archive}")
+            if copy.is_symlink():
+                # 软链接只是个别名，摘掉链接，不碰它指向的真实目录。
+                copy.unlink()
+                print(f"已摘掉旧副本的软链接 {copy}")
+                continue
             shutil.rmtree(copy, ignore_errors=True)
             print(f"已清掉旧副本 {copy}")
     return 0
