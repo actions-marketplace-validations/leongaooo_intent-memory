@@ -17,6 +17,7 @@
 - 主页 `#record` 和 `#install` 之间加「往下读 · 四个问题」：规则文件还需要这个？／放进 CI 长什么样？／数字怎么测的？／判断凭什么算数？各配一个入口。原来首屏只挂了三个平铺链接，读者往下一屏就没有下一步可点。
 - 那两张对照实验页原先是 `.md`，GitHub Pages 按 `text/markdown` 直接吐源码，点进去是带 `##` 和 `|` 的纯文本，比不提供还差。现在改成 `experiment-exception.html` / `.en.html`，套 reading.css 的既有版式（表格、代码块、结尾三出口），md 删掉以免两份内容走散。
 - 站内指向 `.md` 的入口全部改走 GitHub blob（action.md、BENCHMARK.md），仓库里仍是原文，浏览器里是渲染版。
+- 新增 `evals/test_site_links.py` 四条断言：sitemap 和 `llms.txt` 里的站内地址必须落到真实文件、`llms.txt` 的 `- Version:` 必须等于 `version.json`、站内页面不许直接链 `.md`。这次改名的 404 就是这类问题，抓取端只信清单，不看人点不点得动。测试 239 → 243。
 
 ## 2026-12-28 · registry 上写着 0.7.34，装下来是 0.7.12（0.7.35）
 
