@@ -1358,8 +1358,8 @@ def import_scan(
         # 空库时的原始 errno 会把 Windows 路径再转义一遍，读起来像程序坏了；
         # 这里说清缺的是什么、下一步做什么。
         raise ValueError(
-            f"import scan needs an existing store at {root} — run `intent init` "
-            "first, or point --root at the store you already have."
+            f"这个目录还没有判断库（{root}）：扫描要拿库里的判断查重。"
+            "先 intent init 建库，或把 --root 指到你已经有的那个库。"
         ) from None
     project_id = resolve_project(state, project, None)
     scope = "project" if project_id else "global"
@@ -1429,10 +1429,18 @@ def import_scan(
 def import_apply(root: Path, payload: dict, expected_revision: int) -> dict:
     """把已确认的候选逐条走 learn；缺理由或缺例外就整批拒绝，不猜、不代填。"""
     if not isinstance(payload.get("candidates"), list):
-        raise ValueError("Import file needs a candidates list")
+        raise ValueError(
+            "这份文件里没有 candidates 数组：apply 只吃 intent import scan 扫出来的候选表。"
+            "先扫一份：intent import scan --from <目录或文件> --out 候选.json，"
+            "把 accept / reason / conditions / exclusions 填好再 apply；"
+            "导出文件（export 产的那份）和别的 json 都不能拿来 apply。"
+        )
     scope = payload.get("scope", "global")
     if scope not in {"global", "project"}:
-        raise ValueError("scope must be global or project")
+        raise ValueError(
+            f"候选文件里的 scope 是「{scope}」：只认 global（全库）或 project（某个项目），"
+            "改这一行再 apply。"
+        )
     project_id = payload.get("project_id")
     accepted = [item for item in payload["candidates"] if item.get("accept") is True]
     incomplete = [
@@ -2089,7 +2097,7 @@ def rule_disagreements(stored: list[dict], replayed: list[dict]) -> list[dict]:
 
 def describe_disagreements(disagreements: list[dict], stored: int, replayed: int) -> str:
     lines = [
-        f"Rules disagree with applied source history: "
+        f"判断跟已应用的事件历史对不上："
         f"{len(disagreements)} 处不同（库里 {stored} 条，重放 {replayed} 条）"
     ]
     for item in disagreements[:8]:
@@ -2179,16 +2187,20 @@ def check(root: Path, repair: bool = False) -> dict:
         missing = sorted(set(state["applied_events"]) - set(events))
         # 这条修不了：重放要靠事件本身，事件没了就无从核对，只能说清缺哪几个。
         raise ValueError(
-            f"Applied event history is missing: {', '.join(missing[:5])}"
+            "库比 data/inbox 少了已经应用过的事件："
+            + ", ".join(missing[:5])
             + (f" 等 {len(missing)} 个" if len(missing) > 5 else "")
-            + "（data/inbox 里找不到这些事件，无法重放核对；从备份恢复 inbox 再试）"
+            + "。重放核对靠事件本身，缺了就没法核；"
+            "从备份把 data/inbox 里这几个 json 恢复回来，再跑 intent check（--repair 也补不出来）。"
         )
     orphan_rules = sorted({rule["id"] for rule in state["rules"]} - set(events))
     if orphan_rules and not repair:
         raise ValueError(
-            f"Rule source event is missing: {', '.join(orphan_rules[:5])}"
+            "这些判断的原始事件已经不在 data/inbox 了："
+            + ", ".join(orphan_rules[:5])
             + (f" 等 {len(orphan_rules)} 条" if len(orphan_rules) > 5 else "")
-            + "（这些判断引用的原始事件已不在 data/inbox；确认可以丢掉再：intent check --repair）"
+            + "。判断还在、来路没了，重放时对不上账；"
+            "确认这些判断可以丢掉，再跑 intent check --repair 只按现存事件重建库。"
         )
     # 按应用顺序重放事件，核对规则内容及生效/退出状态，防止只核验 ID 漏掉漂移。
     replayed = {**empty_state(), "projects": deepcopy(state["projects"])}

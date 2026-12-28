@@ -1028,7 +1028,7 @@ class IntentTests(unittest.TestCase):
         self.assertIn("intent index", str(caught.exception), "得给出那条真能修好的命令")
         intent.save_index(self.root, intent.load_state(self.root))
         (self.root / "data/inbox" / f"{event_id}.json").unlink()
-        with self.assertRaisesRegex(ValueError, "history is missing"):
+        with self.assertRaisesRegex(ValueError, "少了已经应用过的事件"):
             intent.check(self.root)
 
     def test_history_replay_detects_candidate_promoted_outside_cli(self) -> None:
@@ -1037,7 +1037,7 @@ class IntentTests(unittest.TestCase):
         state = intent.load_state(self.root)
         state["rules"][0]["status"] = "active"
         intent.commit_state(self.root, state)
-        with self.assertRaisesRegex(ValueError, "disagree with applied source history"):
+        with self.assertRaisesRegex(ValueError, "判断跟已应用的事件历史对不上"):
             intent.check(self.root)
 
     def test_drift_report_names_the_rule_and_the_field(self) -> None:
@@ -1673,6 +1673,67 @@ class IntentTests(unittest.TestCase):
         self.assertEqual((fixed["from"], fixed["to"]), (behind, ahead))
         self.assertTrue(Path(fixed["backup"]).exists(), "原地覆盖必须先留一份原文件")
         self.assertEqual(intent.load_state(self.root)["revision"], ahead)
+
+
+    def test_import_apply_names_the_candidate_file_it_actually_eats(self) -> None:
+        """拿别的 json 去 apply 是最常见的一次误用：说清该喂什么、怎么生成。"""
+        payload = {"rules": [], "note": "导出的判断库，不是候选表"}
+        with self.assertRaises(ValueError) as caught:
+            intent.import_apply(self.root, payload, 0)
+        message = str(caught.exception)
+        self.assertNotIn("needs a candidates list", message, "英文原句不该原样漏给人")
+        self.assertIn("candidates", message)
+        self.assertIn("intent import scan", message, "得给出那条能先跑的命令")
+        self.assertIn("--out", message)
+
+    def test_import_apply_quotes_the_scope_it_cannot_use(self) -> None:
+        payload = {"scope": "workspace", "candidates": []}
+        with self.assertRaises(ValueError) as caught:
+            intent.import_apply(self.root, payload, 0)
+        message = str(caught.exception)
+        self.assertIn("workspace", message, "把写错的那个值原样说出来")
+        self.assertIn("global", message)
+        self.assertIn("project", message)
+        self.assertNotIn("scope must be global or project", message)
+
+    def test_import_scan_says_init_when_there_is_no_store(self) -> None:
+        empty = self.root / "no-store"
+        empty.mkdir()
+        with self.assertRaises(ValueError) as caught:
+            intent.import_scan(empty, [], None)
+        message = str(caught.exception)
+        self.assertNotIn("needs an existing store", message)
+        self.assertIn("intent init", message)
+        self.assertIn("--root", message)
+
+    def test_check_names_the_applied_history_that_is_no_longer_in_inbox(self) -> None:
+        """state 记着已应用的事件、inbox 里却没了：只能从备份恢复，别让人去改 state。"""
+        event_id = self.save(feedback())
+        intent.apply(self.root, event_id, intent.load_state(self.root)["revision"])
+        (self.root / "data/inbox" / f"{event_id}.json").unlink()
+        with self.assertRaises(ValueError) as caught:
+            intent.check(self.root)
+        message = str(caught.exception)
+        self.assertNotIn("Applied event history is missing", message)
+        self.assertIn(event_id, message, "缺哪个事件得点名")
+        self.assertIn("data/inbox", message)
+        self.assertIn("备份", message)
+
+    def test_check_names_the_rule_whose_source_event_is_gone(self) -> None:
+        event_id = self.save(feedback())
+        state = intent.load_state(self.root)
+        intent.apply(self.root, event_id, state["revision"])
+        (self.root / "data/inbox" / f"{event_id}.json").unlink()
+        state = intent.load_state(self.root)
+        # 事件已应用但 inbox 没了：先摘掉 applied_events 里那条，走到「判断还在、来路没了」。
+        state["applied_events"] = [x for x in state["applied_events"] if x != event_id]
+        (self.root / "data/state.json").write_bytes(intent.json_bytes(state))
+        with self.assertRaises(ValueError) as caught:
+            intent.check(self.root)
+        message = str(caught.exception)
+        self.assertNotIn("Rule source event is missing", message)
+        self.assertIn("data/inbox", message)
+        self.assertIn("intent check --repair", message, "丢判断这条路得给出命令")
 
 
 if __name__ == "__main__":
