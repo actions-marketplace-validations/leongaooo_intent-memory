@@ -1981,8 +1981,8 @@ def repair_rules(root: Path, replayed: list[dict]) -> dict:
 def check(root: Path, repair: bool = False) -> dict:
     if not safe_path(root, root / "data/state.json").exists():
         raise ValueError(
-            "Store is not initialized. Compare --root and INTENT_HOME with the "
-            "client configuration before running init on a new store."
+            "库还没建：先确认 --root 与客户端里的 INTENT_HOME 指向同一个库，"
+            "再在建库目录跑 init"
         )
     try:
         state = load_state(root)
