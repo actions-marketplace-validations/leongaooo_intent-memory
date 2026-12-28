@@ -54,6 +54,16 @@ class GateBenchTest(unittest.TestCase):
             top,
         )
 
+    def test_an_everyday_proposal_is_not_flagged(self) -> None:
+        """正常人随手提一句不该被挡：基准里该绿那 10 句是故意挑难的，这组不挑词。
+
+        自然无关句的误红率现在 7%（15 句里 1 句）；超过 15% 就说明闸门开始
+        拿日常改动开刀，那种 gate 会被关掉。
+        """
+        blocked, notes = bench.measure_neutral()
+        rate = blocked / len(bench.NEUTRAL)
+        self.assertLessEqual(rate, 0.15, "\n".join(notes))
+
     def test_generic_words_alone_do_not_open_red(self) -> None:
         """只说"部署""页面""测试"不该红：通用词在库里到处都是，不算专指。"""
         state = bench.store()

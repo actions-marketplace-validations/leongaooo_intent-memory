@@ -151,6 +151,28 @@ def store() -> dict:
     }
 
 
+# 自然无关句：日常工程里那些和上面 20 条规矩八竿子打不着的提案。
+# 上面 CASES 里该绿的那 10 句是故意挑难的（都塞了常见词），误红率会偏高；
+# 这一组用来回答另一半问题——正常人随手提一句，会不会被挡。
+NEUTRAL = [
+    "把登录页的 logo 换成新版，顺便压一下图片体积",
+    "修一下 README 里的错别字和失效链接",
+    "给设置页加一个暗色主题开关",
+    "把 GitHub Actions 里的 Node 版本升到 20",
+    "导出按钮点下去没反应，交给前端排查",
+    "接口返回 500，先把日志抓出来看是哪一步挂了",
+    "新增一个 /health 端点，给负载均衡探活用",
+    "把表单校验的错误提示从英文翻成中文",
+    "搜索结果为空时给一个空状态插画",
+    "列表页滚动到底部时自动加载下一页",
+    "把首页的圆角统一成 12px",
+    "移动端的字体在 iOS 上偏小，调大一号",
+    "帮助中心加一页常见问题",
+    "把 eslint 的警告清零",
+    "给上传组件加上 2MB 的大小限制",
+]
+
+
 def measure(limit: int = 3) -> tuple[int, int, int, int, list[str]]:
     state = store()
     hit = miss = false_red = true_green = 0
@@ -177,12 +199,31 @@ def measure(limit: int = 3) -> tuple[int, int, int, int, list[str]]:
     return hit, miss, false_red, true_green, notes
 
 
+def measure_neutral(limit: int = 3) -> tuple[int, list[str]]:
+    """自然无关句里被挡下的比例：这组不挑词，代表"随手提一句"的体验。"""
+    state = store()
+    blocked = []
+    for text in NEUTRAL:
+        event = {"kind": "project-decision", "scope": "project", "project_id": "bench",
+                 "statement": text,
+                 "source": {"type": "observed", "reference": "neutral", "quote": text}}
+        result = intent.assess_feedback(state, [], event, limit)
+        if result["next_action"] == "review_existing":
+            top = result["candidates"][0]
+            blocked.append(f"自然误红：{text} → {top['id']} {top.get('similarity')}")
+    return len(blocked), blocked
+
+
 def main() -> None:
     hit, miss, false_red, true_green, notes = measure()
     total_red = hit + miss
     print(f"规矩 {len(RULES)} 条，提案 {len(CASES)} 句（该红 {total_red}，该绿 {false_red + true_green}）")
     print(f"召回 {hit}/{total_red} = {hit / total_red:.0%}   误红 {false_red}/{false_red + true_green} = {false_red / (false_red + true_green):.0%}")
     for note in notes:
+        print("  " + note)
+    blocked, neutral_notes = measure_neutral()
+    print(f"自然无关句 {len(NEUTRAL)} 句，误红 {blocked} = {blocked / len(NEUTRAL):.0%}")
+    for note in neutral_notes:
         print("  " + note)
 
 
