@@ -1022,8 +1022,10 @@ class IntentTests(unittest.TestCase):
         intent.apply(self.root, event_id, 0)
         index = self.root / "data/index.md"
         index.write_text("stale", encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "Index stale"):
+        with self.assertRaises(intent.StoreCheckError) as caught:
             intent.check(self.root)
+        self.assertIn("data/index.md", str(caught.exception))
+        self.assertIn("intent index", str(caught.exception), "得给出那条真能修好的命令")
         intent.save_index(self.root, intent.load_state(self.root))
         (self.root / "data/inbox" / f"{event_id}.json").unlink()
         with self.assertRaisesRegex(ValueError, "history is missing"):
@@ -1613,6 +1615,64 @@ class IntentTests(unittest.TestCase):
              "verdict": "不可用：库（没初始化）"}
         )
         self.assertNotIn("intent-memory@v0", blocked, "没通之前先修这一行，别塞下一步")
+
+    def test_check_names_the_drifted_index_and_the_command_that_rebuilds_it(self) -> None:
+        """索引落后是最容易撞的一种库自检失败：说清是索引、给出 intent index，别指去改状态文件。"""
+        index_path = self.root / "data/index.md"
+        index_path.write_text(index_path.read_text(encoding="utf-8") + "旧内容\n", encoding="utf-8")
+        with self.assertRaises(intent.StoreCheckError) as caught:
+            intent.check(self.root)
+        message = str(caught.exception)
+        self.assertIn("data/index.md", message)
+        self.assertIn("intent index", message, "得给出那条真能修好的命令")
+        self.assertNotIn("Index stale", message, "英文原句不该原样漏给人")
+        self.assertIn("intent index", caught.exception.next_step)
+
+        report = intent.integration_report(self.root, str(self.root), dirs=[])
+        store_row = report["rows"][0]
+        self.assertIn("intent index", store_row["next"])
+        self.assertNotIn("data/state.json", store_row["next"], "让用户改状态文件是错的方向")
+        self.assertTrue(report["verdict"].startswith("不可用：库"), report["verdict"])
+
+    def test_check_repair_rebuilds_the_index_instead_of_only_pointing_at_it(self) -> None:
+        index_path = self.root / "data/index.md"
+        index_path.write_text("被手工改过\n", encoding="utf-8")
+        result = intent.check(self.root, repair=True)
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["index_fixed"])
+        self.assertEqual(
+            index_path.read_text(encoding="utf-8"),
+            intent.render_index(intent.load_state(self.root)),
+        )
+        # 再坏一次，走四行表这条路：修过就得在表里说一句，否则用户看不出库刚被改过。
+        index_path.write_text("又改坏了\n", encoding="utf-8")
+        report = intent.integration_report(self.root, str(self.root), dirs=[], repair=True)
+        self.assertIn("修复", [row["step"] for row in report["rows"]])
+        self.assertTrue(report["rows"][0]["ok"], report["rows"][0])
+
+    def test_check_repair_catches_up_a_state_file_left_behind_by_replays(self) -> None:
+        """从旧备份恢复过 state.json 时 revision 会落后于事件历史；--repair 说修就得真能修。"""
+        event_id = self.save(feedback())
+        intent.apply(self.root, event_id, intent.load_state(self.root)["revision"])
+        state_path = self.root / "data/state.json"
+        state = intent.load_state(self.root)
+        behind = state["revision"] - 1
+        ahead = state["revision"]
+        state["revision"] = behind
+        state_path.write_bytes(intent.json_bytes(state))
+
+        with self.assertRaises(intent.StoreCheckError) as caught:
+            intent.check(self.root)
+        message = str(caught.exception)
+        self.assertIn(f"revision 是 {behind}", message)
+        self.assertIn("intent check --repair", message)
+
+        result = intent.check(self.root, repair=True)
+        self.assertTrue(result["ok"])
+        fixed = result["revision_fixed"]
+        self.assertEqual((fixed["from"], fixed["to"]), (behind, ahead))
+        self.assertTrue(Path(fixed["backup"]).exists(), "原地覆盖必须先留一份原文件")
+        self.assertEqual(intent.load_state(self.root)["revision"], ahead)
 
 
 if __name__ == "__main__":

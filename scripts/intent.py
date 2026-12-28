@@ -968,6 +968,19 @@ def assess_feedback(
     }
 
 
+class StoreCheckError(ValueError):
+    """自检发现的问题里，能自己动手修的那类：带一句可粘的下一步。
+
+    为啥要带：`check` 的四行表末尾本来会写"下一步"，但以前所有库错都落到同一句
+    "修 data/state.json 或从备份覆盖"，索引落后这种重生成一下就好的事也被指去改状态文件，
+    照着做反而更糟。
+    """
+
+    def __init__(self, message: str, next_step: str):
+        super().__init__(message)
+        self.next_step = next_step
+
+
 def missing_item_message(
     state: dict, events: list[dict], item_id: str, project_id: str | None
 ) -> str:
@@ -1806,9 +1819,11 @@ def integration_report(
         store = check(root, repair=repair)
     except (ValueError, OSError) as error:
         # 库已经存在却报错时，"再 init 一次"是错的方向——那会让人以为要重建库。
-        if (root / "data/state.json").exists():
+        # 能自己修的问题自带下一步；指去改状态文件反而会误导。
+        next_step = getattr(error, "next_step", None) or ""
+        if not next_step and (root / "data/state.json").exists():
             next_step = f"按上面的错修 data/state.json，或从 {root / 'data/backups'} 里最近一份覆盖回来"
-        else:
+        elif not next_step:
             next_step = f"intent init --root {root}"
         rows.append(
             {"step": "库", "ok": False, "detail": str(error), "next": next_step}
@@ -1830,6 +1845,22 @@ def integration_report(
                     f"按事件重放改回 {fixed['rules']} 条规则"
                     f"（去掉 {len(fixed['removed'])} 条、补回 {len(fixed['restored'])} 条），"
                     f"原文件备份在 {fixed['backup']}"
+                ),
+            }
+        )
+
+    if store.get("index_fixed"):
+        rows.append({"step": "修复", "ok": True, "detail": "data/index.md 跟判断对不上，已按判断重建"})
+
+    if store.get("revision_fixed"):
+        fixed_rev = store["revision_fixed"]
+        rows.append(
+            {
+                "step": "修复",
+                "ok": True,
+                "detail": (
+                    f"状态文件 revision {fixed_rev['from']} → {fixed_rev['to']}"
+                    f"（原文件备份在 {fixed_rev['backup']}）"
                 ),
             }
         )
@@ -2079,14 +2110,20 @@ def describe_disagreements(disagreements: list[dict], stored: int, replayed: int
     return "\n".join(lines)
 
 
-def repair_rules(root: Path, replayed: list[dict]) -> dict:
-    """按重放结果替换规则，替换前把原文件留一份。"""
+def backup_state_file(root: Path) -> Path:
+    """改库之前先留一份原文件：这类修复都是原地覆盖，没有备份就没法回退。"""
     state_path = safe_path(root, root / "data/state.json")
     backup_dir = safe_path(root, root / "data/backups")
     backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = timestamp().replace(":", "").replace("-", "")
     backup = backup_dir / f"state-{stamp}.json"
     backup.write_bytes(state_path.read_bytes())
+    return backup
+
+
+def repair_rules(root: Path, replayed: list[dict]) -> dict:
+    """按重放结果替换规则，替换前把原文件留一份。"""
+    backup = backup_state_file(root)
     state = load_state(root)
     removed = sorted({rule["id"] for rule in state["rules"]} - {rule["id"] for rule in replayed})
     restored = sorted({rule["id"] for rule in replayed} - {rule["id"] for rule in state["rules"]})
@@ -2099,6 +2136,21 @@ def repair_rules(root: Path, replayed: list[dict]) -> dict:
         "removed": removed,
         "restored": restored,
     }
+
+
+def recover_revision(root: Path, revision: int) -> dict:
+    """状态文件的 revision 落后于事件历史时，按重放出来的 revision 写回（先备份）。
+
+    没有这一步时 `check` 只会让人去 `--repair`，而 `--repair` 原来只管规则、不管版本号，
+    照着抄的人会原地打转——实测撞到过。
+    """
+    backup = backup_state_file(root)
+    state = load_state(root)
+    before = state["revision"]
+    state["revision"] = revision
+    commit_state(root, state)
+    save_index(root, state)
+    return {"backup": str(backup), "from": before, "to": revision}
 
 
 def check(root: Path, repair: bool = False) -> dict:
@@ -2155,11 +2207,32 @@ def check(root: Path, repair: bool = False) -> dict:
         catalog = read_capabilities(root, state)
     else:
         repaired = None
+    revision_fixed = None
     if state["revision"] < replayed["revision"]:
-        raise ValueError("Revision predates applied source history")
+        # 常见于从旧备份恢复了 state.json：规则是重放出来的，状态版本号却停在旧值。
+        if not repair:
+            raise StoreCheckError(
+                f"这份库比它自己的事件历史旧：data/state.json 的 revision 是 "
+                f"{state['revision']}，把 data/inbox 里的事件重放一遍能到 {replayed['revision']}。\n"
+                "  按事件重放改回来（先备份到 data/backups/）：intent check --repair\n"
+                "  想直接换回某份备份：从 data/backups 里挑一份覆盖 data/state.json",
+                "intent check --repair（按事件重放，先备份再改）",
+            )
+        revision_fixed = recover_revision(root, replayed["revision"])
+        state = load_state(root)
+    index_fixed = False
     index = safe_path(root, root / "data/index.md").read_text(encoding="utf-8")
     if index != render_index(state):
-        raise ValueError("Index stale; run index to rebuild")
+        # 索引只是给人看和 grep 用的，判断本身没问题；重生成一下就回去。
+        if not repair:
+            raise StoreCheckError(
+                "库里的 data/index.md 跟判断对不上：索引是给人看和 grep 的，判断本身没问题。\n"
+                "  重新生成：intent index（或 intent check --repair，顺带也重建）\n"
+                "  索引只在改过没提交时才会这样，git diff data/index.md 能看出差在哪",
+                "intent index（重建检索索引）",
+            )
+        save_index(root, state)
+        index_fixed = True
     # Compare local CLI and MCP paths without sending the user's home path to the model.
     normalized_root = os.path.normcase(str(root.resolve()))
     return {
@@ -2172,6 +2245,8 @@ def check(root: Path, repair: bool = False) -> dict:
         "assets": len(catalog["assets"]),
         "asset_uses": len(catalog["uses"]),
         "repaired": repaired,
+        "revision_fixed": revision_fixed,
+        "index_fixed": index_fixed,
     }
 
 
