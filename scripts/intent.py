@@ -1692,7 +1692,7 @@ def integration_report(
         )
         # 结论只留第一句：错误面本身可能有三四层，全塞进结论就没人读得完。
         brief = str(error).splitlines()[0].split("；")[0]
-        return {"rows": rows, "verdict": f"不可用：库（{brief}）"}
+        return {"rows": rows, "verdict": f"不可用：库（{brief}）", "project_id": None}
     rows.append(
         {"step": "库", "ok": True, "detail": f"{store['rules']} 条，revision {store['revision']}"}
     )
@@ -1788,7 +1788,7 @@ def integration_report(
         verdict = f"不可用：{blocked[0]['step']}（{blocked[0]['detail']}）"
     else:
         verdict = "可用：库、项目、钩子都通了"
-    return {"rows": rows, "verdict": verdict}
+    return {"rows": rows, "verdict": verdict, "project_id": project_id}
 
 
 def skill_dirs() -> list[Path]:
@@ -1880,6 +1880,24 @@ jobs:
           text: ${{ github.event.pull_request.title }}   # 想拦的那句话；有 proposal JSON 就改用 input
           fail-on: review_existing                       # never 只报告 / strict 连"没库"也算失败
 """
+
+
+def workflow_yaml(project_id: str | None = None) -> str:
+    """把门禁片段里的 project 补成这个目录实际登记的那个。
+
+    action 的 `project` 入参默认是 "default"。模板里不写这一行，任何项目 id 不是
+    "default" 的仓库（也就是所有按 `intent project --id <slug>` 登记过的仓库），
+    第一次跑就是 `Unknown project` 直接红——一份"存下来即用"、实际存下来就红的文件。
+    """
+    if not project_id:
+        return WORKFLOW_TEMPLATE
+    anchor = "          text: ${{ github.event.pull_request.title }}"
+    head = f"          project: {project_id}"
+    # 注释列跟 root/fail-on 那两行对齐，一眼扫下来不像手抄的。
+    line = f"{head}{' ' * max(1, 57 - len(head))}# 这条判断归哪个项目；不写就去查 default，会 Unknown project"
+    if anchor not in WORKFLOW_TEMPLATE:
+        return WORKFLOW_TEMPLATE
+    return WORKFLOW_TEMPLATE.replace(anchor, f"{line}\n{anchor}", 1)
 
 
 def format_integration(report: dict) -> str:
@@ -2867,7 +2885,7 @@ def main() -> int:
                 if args.workflow:
                     if usable:
                         print("\n存到 .github/workflows/intent-gate.yml：\n")
-                        print(WORKFLOW_TEMPLATE, end="")
+                        print(workflow_yaml(report.get("project_id")), end="")
                     else:
                         print("\n先把上面哪行没通修通，再回来拿这份 workflow。")
                 return 0 if usable else 1
