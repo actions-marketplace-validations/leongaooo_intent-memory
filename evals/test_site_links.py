@@ -48,6 +48,16 @@ class SiteEntryPoints(unittest.TestCase):
         missing = sorted({path for path in entries if not resolve(path).exists()})
         self.assertEqual(missing, [], f"llms.txt 指向了不存在的页面：{missing}")
 
+    def test_facts_json_pages_exist_on_disk(self):
+        facts = json.loads((DOCS / "facts.json").read_text(encoding="utf-8"))
+        pages = facts["pages"]
+        self.assertGreaterEqual(len(pages), 6, "facts.json 的页面清单被删漏了")
+        missing = sorted(
+            url for url in pages.values()
+            if url.startswith(SITE) and not resolve(url[len(SITE):]).exists()
+        )
+        self.assertEqual(missing, [], f"facts.json 指向了不存在的页面：{missing}")
+
     def test_llms_txt_version_matches_version_json(self):
         version = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))["version"]
         line = re.search(r"^- Version: (\S+)$", (DOCS / "llms.txt").read_text(encoding="utf-8"), re.M)
