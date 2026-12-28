@@ -633,12 +633,32 @@ def collection_focus(events: list[dict], project_id: str | None) -> dict:
     }
 
 
+def unknown_project_message(state: dict, project_id: str) -> str:
+    """--project 指到不存在的项目时：点名写错的值、列出已登记的、给出登记命令。"""
+    known = state.get("projects") or {}
+    tip = (
+        "要登记新的：`intent project --id <id> --name <名字> "
+        "--intent <这个项目要做什么> --workspace <目录>`"
+    )
+    if not known:
+        return f"项目「{project_id}」不存在：这个库还没登记过任何项目。\n  {tip}"
+    rows = "、".join(
+        f"{pid}（{project.get('name') or pid}）"
+        for pid, project in sorted(known.items())
+    )
+    return (
+        f"项目「{project_id}」不存在：这个库里没有这个项目。\n"
+        f"  已登记的是：{rows}\n"
+        f"  {tip}"
+    )
+
+
 def resolve_project(
     state: dict, project_id: str | None, workspace: str | None
 ) -> str | None:
     """只按明确映射识别工作区；重叠映射歧义或显式项目冲突时拒绝猜测。"""
     if project_id and project_id not in state["projects"]:
-        raise ValueError("Unknown project; confirm identity before consulting")
+        raise ValueError(unknown_project_message(state, project_id))
     if not workspace:
         return project_id
     current = os.path.normcase(os.path.abspath(workspace))
@@ -724,7 +744,7 @@ def build_brief(
     将不相关要求或历史候选提升为当前判断。字符数不是模型 token 计费量。
     """
     if project_id and project_id not in state["projects"]:
-        raise ValueError("Unknown project")
+        raise ValueError(unknown_project_message(state, project_id))
     if limit < 1 or budget < 1:
         raise ValueError("limit and budget must be positive")
     focus = collection_focus(events, project_id)
@@ -802,7 +822,7 @@ def assess_feedback(
         validate_query(event)
     project_id = event.get("project_id")
     if project_id and project_id not in state["projects"]:
-        raise ValueError("Unknown project")
+        raise ValueError(unknown_project_message(state, project_id))
     needle = terms(event["statement"])
     grams = spelling_grams(event["statement"])
     candidates = []
@@ -897,7 +917,7 @@ def show_items(
 ) -> dict:
     """按 ID 展开来源；历史规则返回当前状态，避免误将旧原文视为有效判断。"""
     if project_id and project_id not in state["projects"]:
-        raise ValueError("Unknown project")
+        raise ValueError(unknown_project_message(state, project_id))
     items = {event["event_id"]: event for event in events}
     items.update({rule["id"]: rule for rule in state["rules"]})
     selected = []
@@ -2810,7 +2830,7 @@ def main() -> int:
         elif args.command == "search":
             state = load_state(root)
             if args.project and args.project not in state["projects"]:
-                raise ValueError("Unknown project; confirm identity before consulting")
+                raise ValueError(unknown_project_message(state, args.project))
             result = {
                 "revision": state["revision"],
                 "project": state["projects"].get(args.project),

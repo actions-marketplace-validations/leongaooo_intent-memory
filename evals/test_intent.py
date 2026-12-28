@@ -1151,6 +1151,25 @@ class IntentTests(unittest.TestCase):
         self.assertIn("record_new_evidence", fresh)
         self.assertIn("不拦", fresh)
 
+    def test_brief_with_unknown_project_lists_the_registered_ones(self) -> None:
+        """--project 写错时，点名写错的值、列出已登记的 id、给登记命令。"""
+        project_id = self.register_demo_project()
+        state = intent.load_state(self.root)
+        with self.assertRaises(ValueError) as caught:
+            intent.build_brief(state, [], "", "nope", 5, 6000)
+        msg = str(caught.exception)
+        self.assertIn("「nope」不存在", msg, "要点名写错的那个值")
+        self.assertIn(project_id, msg, "要列出已登记的项目 id")
+        self.assertIn("intent project", msg, "要给能照抄的登记命令")
+
+    def test_unknown_project_in_an_empty_store_asks_to_register_first(self) -> None:
+        """一个项目都没登记时，别拿「已登记的是：」这种空列表糊过去。"""
+        state = intent.load_state(self.root)
+        msg = intent.unknown_project_message(state, "nope")
+        self.assertIn("还没登记过任何项目", msg)
+        self.assertIn("intent project", msg)
+        self.assertNotIn("已登记的是：", msg)
+
     def test_gate_answers_the_ci_question_in_one_command(self) -> None:
         """报漏判不该从「照 action.yml 造一份 JSON」开始。"""
         root = SKILL_ROOT / "scripts" / "demo-store"
