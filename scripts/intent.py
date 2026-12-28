@@ -725,7 +725,7 @@ def candidate_hint(state: dict, query: str, project_id: str | None) -> dict | No
         "candidates": hints[:3],
         "note": (
             f"另有 {len(hints)} 条候选判断与这次相关，还没确认成要求；"
-            "看内容：intent show <id>"
+            "看内容：intent show --id <id>"
         ),
     }
 
@@ -912,6 +912,53 @@ def assess_feedback(
     }
 
 
+def missing_item_message(
+    state: dict, events: list[dict], item_id: str, project_id: str | None
+) -> str:
+    """按 --id 找不到时，说清是哪个 id、库里现有哪些、下一步敲什么。"""
+    known: dict[str, dict] = {}
+    for rule in state.get("rules", []):
+        known.setdefault(rule["id"], rule)
+    for event in events:
+        known.setdefault(event["event_id"], event)
+    item = known.get(item_id)
+    if item is not None:
+        owner = item.get("project_id")
+        what = "判断" if item.get("statement") else "记录"
+        if owner:
+            return (
+                f"id「{item_id}」是项目「{owner}」下的{what}，不在你说的「{project_id or '全局'}」里。\n"
+                f"  按它自己的项目看：`intent show --id {item_id} --project {owner}`\n"
+                f"  不带 --project 看全部：`intent show --id {item_id}`"
+            )
+        return (
+            f"id「{item_id}」是全局的{what}，不在你说的「{project_id}」里。\n"
+            f"  不带 --project 就能看：`intent show --id {item_id}`"
+        )
+    rules = state.get("rules", [])
+    if not rules and not events:
+        return (
+            f"库里没有 id「{item_id}」：这个库还没记过任何东西。\n"
+            "  先记一条：`intent record --input <事件.json>`；"
+            "不知道模板长什么样，先跑 `intent demo` 看整套。"
+        )
+    listed = []
+    for known_id, record in known.items():
+        statement = record.get("statement")
+        if statement:
+            short = statement if len(statement) <= 16 else statement[:16] + "…"
+            listed.append(f"{known_id}（规则：{short}）")
+        else:
+            listed.append(f"{known_id}（记录）")
+        if len(listed) >= 8:
+            break
+    return (
+        f"库里没有 id「{item_id}」。现有的是：\n  "
+        + "\n  ".join(listed)
+        + "\n  要按关键词找：`intent search --query <关键词>`"
+    )
+
+
 def show_items(
     state: dict, events: list[dict], ids: list[str], project_id: str | None
 ) -> dict:
@@ -927,7 +974,7 @@ def show_items(
         if item is None or (
             item["scope"] == "project" and item.get("project_id") != project_id
         ):
-            raise ValueError("Item missing or outside the selected project")
+            raise ValueError(missing_item_message(state, events, item_id, project_id))
         selected.append(deepcopy(item))
     return {"revision": state["revision"], "items": selected}
 

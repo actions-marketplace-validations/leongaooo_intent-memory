@@ -392,6 +392,62 @@ class IntentTests(unittest.TestCase):
                 state, intent.read_events(self.root, state), [local_id], None
             )
 
+    def test_show_missing_item_lists_the_ids_the_store_has(self) -> None:
+        """`show --id` 打错时，原来只说 not found；现在得把库里有的 id 摆出来。"""
+        rule_id = intent.learn(self.root, feedback(), 0)["event_id"]
+        state = intent.load_state(self.root)
+        with self.assertRaises(ValueError) as caught:
+            intent.show_items(
+                state, intent.read_events(self.root, state), ["e-nope"], None
+            )
+        message = str(caught.exception)
+        self.assertIn("库里没有 id「e-nope」", message)
+        self.assertIn(rule_id, message)
+        self.assertIn("intent search --query", message)
+
+    def test_show_missing_item_in_an_empty_store_points_at_record_and_demo(
+        self,
+    ) -> None:
+        """空库打错 id 时，得指向「先记一条」与 `intent demo`，别让人以为库坏了。"""
+        state = intent.load_state(self.root)
+        with self.assertRaises(ValueError) as caught:
+            intent.show_items(
+                state, intent.read_events(self.root, state), ["e-nope"], None
+            )
+        message = str(caught.exception)
+        self.assertIn("还没记过任何东西", message)
+        self.assertIn("intent record --input", message)
+        self.assertIn("intent demo", message)
+
+    def test_show_item_of_another_project_names_the_owner(self) -> None:
+        """拿别的项目的 id 查时，要说它属于哪个项目，而不是只说找不到。"""
+        self.project("alpha", 0)
+        self.project("beta", 1)
+        local_id = intent.learn(
+            self.root, feedback(scope="project", project_id="alpha"), 2
+        )["event_id"]
+        state = intent.load_state(self.root)
+        with self.assertRaises(ValueError) as caught:
+            intent.show_items(
+                state, intent.read_events(self.root, state), [local_id], "beta"
+            )
+        message = str(caught.exception)
+        self.assertIn("是项目「alpha」下的判断", message)
+        self.assertIn(f"intent show --id {local_id} --project alpha", message)
+
+    def test_brief_candidate_hint_uses_the_id_flag_show_requires(self) -> None:
+        """`show` 只吃 --id；提示语必须照着敲得通。"""
+        self.project("alpha", 0)
+        intent.learn(
+            self.root,
+            feedback(status="candidate", statement="同类问题优先复用已确认判断（待确认）"),
+            1,
+        )
+        state = intent.load_state(self.root)
+        hint = intent.build_brief(state, [], "已确认判断", "alpha")["candidate_hint"]
+        self.assertIn("intent show --id <id>", hint["note"])
+        self.assertNotIn("intent show <id>", hint["note"])
+
     def test_outcome_requires_evidence_and_existing_rule(self) -> None:
         rule_id = intent.learn(self.root, feedback(), 0)["event_id"]
         with self.assertRaises(ValueError):

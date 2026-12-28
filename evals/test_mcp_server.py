@@ -353,7 +353,7 @@ class McpLearnTest(unittest.TestCase):
         self.assertEqual(event["source"]["quote"], quote)
         for event_id in (original_id, middle_id, current_id, withdrawal["event_id"]):
             with self.subTest(event_id=event_id):
-                with self.assertRaisesRegex(RuntimeError, "outside the selected project"):
+                with self.assertRaisesRegex(RuntimeError, "是项目「[a-z]+」下的"):
                     show(event_id, project="unrelated")
 
     def test_withdraw_refuses_unknown_target_and_missing_quote(self):
