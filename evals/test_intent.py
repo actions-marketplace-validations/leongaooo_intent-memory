@@ -448,6 +448,87 @@ class IntentTests(unittest.TestCase):
         self.assertIn("intent show --id <id>", hint["note"])
         self.assertNotIn("intent show <id>", hint["note"])
 
+    def test_plan_event_on_an_unregistered_project_lists_the_registered_ones(
+        self,
+    ) -> None:
+        """往没登记的项目里落事件时，要说清这个项目不存在、库里有哪些、怎么登记。"""
+        state = intent.load_state(self.root)
+        event = feedback(
+            event_id="e-plan-ghost",
+            scope="project",
+            project_id="ghost",
+            kind="project-decision",
+        )
+        with self.assertRaises(ValueError) as caught:
+            intent.plan_event(state, event)
+        message = str(caught.exception)
+        self.assertIn("项目「ghost」还没登记", message)
+        self.assertIn("还没登记过任何项目", message)
+        self.assertIn("intent project --id ghost", message)
+        self.project("alpha", 0)
+        state = intent.load_state(self.root)
+        with self.assertRaises(ValueError) as caught:
+            intent.plan_event(state, event)
+        self.assertIn("alpha（alpha）", str(caught.exception))
+
+    def test_plan_event_supersede_with_an_unknown_target_lists_the_ids(
+        self,
+    ) -> None:
+        """替代一个不存在的 id 时，别只说 missing；把现有判断摆出来。"""
+        rule_id = intent.learn(self.root, feedback(), 0)["event_id"]
+        state = intent.load_state(self.root)
+        with self.assertRaises(ValueError) as caught:
+            intent.plan_event(
+                state, feedback(event_id="e-plan-1", supersedes="e-nope")
+            )
+        message = str(caught.exception)
+        self.assertIn("「e-nope」在库里不存在", message)
+        self.assertIn(rule_id, message)
+        self.assertIn("intent search --query", message)
+
+    def test_plan_event_supersede_of_a_retired_rule_names_its_status(self) -> None:
+        """拿已经关掉的判断当替代对象时，要说它现在是什么状态、怎么看。"""
+        rule_id = intent.learn(self.root, feedback(), 0)["event_id"]
+        state = intent.load_state(self.root)
+        state["rules"][0]["status"] = "withdrawn"
+        with self.assertRaises(ValueError) as caught:
+            intent.plan_event(
+                state, feedback(event_id="e-plan-2", supersedes=rule_id)
+            )
+        message = str(caught.exception)
+        self.assertIn(f"「{rule_id}」现在已经是 withdrawn", message)
+        self.assertIn(f"intent show --id {rule_id}", message)
+
+    def test_plan_event_scope_change_names_both_sides(self) -> None:
+        """替代时偷偷换归属，得说清旧的是全局、新的是哪个项目。"""
+        self.project("alpha", 0)
+        global_id = intent.learn(self.root, feedback(), 1)["event_id"]
+        state = intent.load_state(self.root)
+        event = feedback(
+            event_id="e-plan-3",
+            scope="project",
+            project_id="alpha",
+            kind="project-decision",
+            supersedes=global_id,
+        )
+        with self.assertRaises(ValueError) as caught:
+            intent.plan_event(state, event)
+        message = str(caught.exception)
+        self.assertIn("是全局的", message)
+        self.assertIn("项目「alpha」", message)
+        self.assertIn("单独发一条明确的判断", message)
+
+    def test_plan_event_derived_from_an_unknown_parent_names_the_id(self) -> None:
+        """祖先版 id 写错时，点出这个 id，而不是只说 unknown parent。"""
+        state = intent.load_state(self.root)
+        with self.assertRaises(ValueError) as caught:
+            intent.plan_event(
+                state, feedback(event_id="e-plan-4", derived_from=["e-ghost"])
+            )
+        message = str(caught.exception)
+        self.assertIn("「e-ghost」在库里不存在", message)
+        self.assertIn("derived_from", message)
+
     def test_outcome_requires_evidence_and_existing_rule(self) -> None:
         rule_id = intent.learn(self.root, feedback(), 0)["event_id"]
         with self.assertRaises(ValueError):
@@ -763,7 +844,7 @@ class IntentTests(unittest.TestCase):
     def test_learn_conflict_and_invalid_project_do_not_publish(self) -> None:
         with self.assertRaisesRegex(ValueError, "Revision conflict"):
             intent.learn(self.root, feedback(), 3)
-        with self.assertRaisesRegex(ValueError, "Register the project"):
+        with self.assertRaisesRegex(ValueError, "「unknown」还没登记"):
             intent.learn(self.root, feedback(scope="project", project_id="unknown"), 0)
         self.assertEqual(list((self.root / "data/inbox").glob("*.json")), [])
 
@@ -842,7 +923,7 @@ class IntentTests(unittest.TestCase):
         new_id = self.save(
             feedback(scope="project", project_id="alpha", supersedes=old_id)
         )
-        with self.assertRaisesRegex(ValueError, "Scope change"):
+        with self.assertRaisesRegex(ValueError, "归属对不上"):
             intent.apply(self.root, new_id, 2)
         self.assertEqual(intent.load_state(self.root)["rules"][0]["status"], "active")
 

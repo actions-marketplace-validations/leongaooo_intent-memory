@@ -283,6 +283,31 @@ def validate_state(state: dict) -> None:
         require_id(event_id, "applied event ID")
 
 
+def registered_projects_line(state: dict) -> str:
+    """已登记项目的短名单；空库直说没有。"""
+    projects = state.get("projects") or {}
+    if not projects:
+        return "这个库还没登记过任何项目。"
+    listed = "、".join(
+        f"{pid}（{info.get('name') or pid}）"
+        for pid, info in list(projects.items())[:8]
+    )
+    return f"已登记的是：{listed}"
+
+
+def rule_ids_line(state: dict, statuses: set, limit: int = 5) -> str:
+    """把这几种状态的判断 id 摆出来，好照着改。"""
+    ids = [
+        rule["id"] for rule in state.get("rules", []) if rule["status"] in statuses
+    ]
+    if not ids:
+        return "（库里现在没有这几种状态的判断）"
+    shown = "、".join(ids[:limit])
+    if len(ids) > limit:
+        shown += f" 等 {len(ids)} 条"
+    return f"有这些：{shown}"
+
+
 def plan_event(state: dict, event: dict) -> dict:
     """纯函数：规划一次提交，旧规则替代和新规则生效位于同一状态中。"""
     validate_state(state)
@@ -293,19 +318,47 @@ def plan_event(state: dict, event: dict) -> dict:
     if event["event_id"] in state["applied_events"]:
         return deepcopy(state)
     if event["scope"] == "project" and event["project_id"] not in state["projects"]:
-        raise ValueError("Register the project before applying this event")
+        raise ValueError(
+            f"项目「{event['project_id']}」还没登记：这条是项目级事件，得先让库认得它。\n"
+            f"  {registered_projects_line(state)}\n"
+            f"  要登记：`intent project --id {event['project_id']} --name <名字> "
+            "--intent <这个项目要做什么> --workspace <目录>`\n"
+            "  本该全局的就改：scope 写 global、去掉 project_id。"
+        )
     result = deepcopy(state)
     operation = event.get("operation", "upsert")
     if operation == "withdraw" or event.get("supersedes"):
         target = event.get("target") if operation == "withdraw" else event["supersedes"]
         old = next((rule for rule in result["rules"] if rule["id"] == target), None)
-        if not old or old["status"] not in {"active", "candidate"}:
-            raise ValueError("Target rule is missing or no longer usable")
+        if not old:
+            raise ValueError(
+                f"要替代的对象 id「{target}」在库里不存在。\n"
+                f"  {rule_ids_line(result, {'active', 'candidate'})}\n"
+                "  要按关键词找：`intent search --query <关键词>`"
+            )
+        if old["status"] not in {"active", "candidate"}:
+            raise ValueError(
+                f"要替代的 id「{target}」现在已经是 {old['status']}，不能拿它当替代对象。\n"
+                f"  看它当时为什么关：`intent show --id {target}`\n"
+                f"  {rule_ids_line(result, {'active', 'candidate'})}"
+            )
         if (old["scope"], old.get("project_id")) != (
             event["scope"],
             event.get("project_id"),
         ):
-            raise ValueError("Scope change requires a separate explicit decision")
+            mine = (
+                "全局" if not old.get("project_id") else f"项目「{old['project_id']}」"
+            )
+            yours = (
+                "全局"
+                if not event.get("project_id")
+                else f"项目「{event['project_id']}」"
+            )
+            raise ValueError(
+                f"归属对不上：id「{target}」是{mine}的，这条事件写的是{yours}。\n"
+                "  换归属等于改这条判断的范围，得单独发一条明确的判断（本人点头），"
+                "不能在替代时顺手改。"
+            )
         old["status"] = "withdrawn" if operation == "withdraw" else "superseded"
         old["closed_by_event"] = event["event_id"]
         if operation != "withdraw":
@@ -322,7 +375,10 @@ def plan_event(state: dict, event: dict) -> dict:
         for parent_id in rule.get("derived_from") or []:
             parent = next((r for r in result["rules"] if r["id"] == parent_id), None)
             if parent is None:
-                raise ValueError("Derived rule refers to an unknown parent")
+                raise ValueError(
+                    f"derived_from 里的 id「{parent_id}」在库里不存在。\n"
+                    "  先确认祖先版 id 有没有写错；祖先还没落盘的，先把祖先那条落进来。"
+                )
             for exclusion in parent.get("exclusions") or []:
                 if exclusion not in inherited:
                     inherited.append(exclusion)
