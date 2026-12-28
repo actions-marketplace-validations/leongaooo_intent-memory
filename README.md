@@ -48,7 +48,7 @@ CLI and MCP share one `INTENT_HOME` (default `~/.intent-memory`). A fresh store 
 
 The [20 checks × 5 seeds](https://leongaooo.github.io/intent-memory/evidence.en.html) use synthetic data; demo minutes are estimates. [Client checks (中文)](docs/product-iteration.md#client-checks) cover unprompted retrieval in Claude Code and Codex CLI; Cursor CLI connected and listed five tools, desktop and model retrieval still untested.
 
-[Watch the three outcomes](https://leongaooo.github.io/intent-memory/watch.html) · [Smithery configuration](smithery.yaml) · [Glama listing](https://glama.ai/mcp/servers/leongaooo/intent-memory) · For agents: [llms.txt](https://leongaooo.github.io/intent-memory/llms.txt) · [facts.json](https://leongaooo.github.io/intent-memory/facts.json)
+[Watch the three outcomes](https://leongaooo.github.io/intent-memory/playground.html) · [Smithery configuration](smithery.yaml) · [Glama listing](https://glama.ai/mcp/servers/leongaooo/intent-memory) · For agents: [llms.txt](https://leongaooo.github.io/intent-memory/llms.txt) · [facts.json](https://leongaooo.github.io/intent-memory/facts.json)
 
 **Want the why first?** [The essay](https://leongaooo.github.io/intent-memory/note-memory-of-judgement.en.html): the day a page size got reverted to 20, and three things I wrote wrong before this made sense. [中文版](https://leongaooo.github.io/intent-memory/note-memory-of-judgement.html).
 

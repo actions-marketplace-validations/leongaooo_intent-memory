@@ -48,7 +48,7 @@ CLI 和 MCP 共用同一个 `INTENT_HOME`（默认 `~/.intent-memory`）。新�
 
 [20 项检查 × 5 个种子](https://leongaooo.github.io/intent-memory/evidence.html)用合成数据，演示分钟数是估算。[客户端实测](docs/product-iteration.md#client-checks)覆盖 Claude Code、Codex CLI 新会话主动查询；Cursor CLI 已连通并列五个工具，桌面端与模型查询尚未验证。
 
-[三种结局录屏](https://leongaooo.github.io/intent-memory/watch.html) · [Glama 收录页](https://glama.ai/mcp/servers/leongaooo/intent-memory)
+[三种结局，页面上走一遍](https://leongaooo.github.io/intent-memory/playground.html) · [Glama 收录页](https://glama.ai/mcp/servers/leongaooo/intent-memory)
 
 **想知道为什么，读长文。** [它不缺聪明，缺的是记性](https://leongaooo.github.io/intent-memory/note-memory-of-judgement.html)：分页被改回 20 的那次，和我自己写错的三条后果句。
 

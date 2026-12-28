@@ -5,6 +5,13 @@
 
 ---
 
+## 2026-12-28 · 旧录屏下线，两张实验页进 sitemap（docs）
+
+- 旧录屏 `docs/watch.html` + `docs/media/fifteen-seconds.mp4`、poster 下线：海报里还是 0.6 时代的荧光绿界面，和现在这套深色站点不是同一个产品，留在 README 首屏等于拿旧界面当门面。“三种结局”这件事 playground 页本来就演，中英 README 的入口改指 `playground.html`。
+- `sitemap.xml` 去掉 watch.html，补进两张对照实验页和 `action.md`（IndexNow 靠它转发，AI 抓取也走这份清单）。
+- `action.md` 的「和 ADR、规则文件的区别」末尾加一句指向中文对照实验页，命令可原样复跑。
+- 测试 239 全绿；门面版本未动。
+
 ## 2026-12-28 · registry 上写着 0.7.34，装下来是 0.7.12（0.7.35）
 
 - 现象：MCP registry 的 latest 记录版本 0.7.34，点进去 `packages[0].version` 是 **0.7.12**——从 0.7.13 起这个字段就没跟过版，release 只 bump `server.json` 的第 6 行。照 registry 装的人拿到的是两周前的包。
