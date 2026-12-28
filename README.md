@@ -288,7 +288,7 @@ Every number on the left of that figure is measured on this repository and regen
 
 We would rather learn from these projects than compete on a scoreboard — several of their design decisions are the reason this one is so narrow.
 
-**[The three-arm test](BENCHMARK.md)** is the narrower question: with no memory, with a rules file, and with this tool, is the line that makes the right action possible actually in front of the agent? 18 synthetic cases, 6 of them controls, [one command](evals/memory_bench.py) rebuilds the table. A rules file that keeps every exception current matches the recall; it shows all 12 judgments per task, this tool shows 1.4. The single-case version is [one sentence with its exception](docs/experiment-exception.en.md): the rule, the exception, a proposal that only the exception answers, and what each approach returns.
+**[The three-arm test](BENCHMARK.md)** is the narrower question: with no memory, with a rules file, and with this tool, is the line that makes the right action possible actually in front of the agent? 18 synthetic cases, 6 of them controls, [one command](evals/memory_bench.py) rebuilds the table. A rules file that keeps every exception current matches the recall; it shows all 12 judgments per task, this tool shows 1.4. The single-case version is [one sentence with its exception](docs/experiment-exception.en.html): the rule, the exception, a proposal that only the exception answers, and what each approach returns.
 
 ## Evidence, not claims
 
