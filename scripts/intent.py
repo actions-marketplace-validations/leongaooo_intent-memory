@@ -2227,8 +2227,8 @@ def recover_revision(root: Path, revision: int) -> dict:
 def check(root: Path, repair: bool = False) -> dict:
     if not safe_path(root, root / "data/state.json").exists():
         raise ValueError(
-            "Store is not initialized. Compare --root and INTENT_HOME with the "
-            "client configuration before running init on a new store."
+            "库还没建：先确认 --root 与客户端里的 INTENT_HOME 指向同一个库，"
+            "再在建库目录跑 init"
         )
     try:
         state = load_state(root)
@@ -2686,6 +2686,9 @@ def write_report(target: Path, text: str) -> Path:
     return target
 
 
+GATE_DEMO_TEXT = "订单列表每页 20 条"
+
+
 def demo_root() -> Path:
     """自带的三条合成判断在哪：装成包时在旁边，从克隆里跑时在 examples/ 下。"""
     bundled = Path(__file__).with_name("demo-store")
@@ -2879,7 +2882,9 @@ def main() -> int:
     assessor.add_argument("--limit", type=int, choices=range(1, 21), default=5)
     demo = add_command("demo", "用自带的三条合成判断跑一次 assess，不写任何东西")
     gate_parser = add_command("gate", "问一句话会不会让 CI 变红（只读，本地复现 action）")
-    gate_parser.add_argument("--text", required=True, help="要检查的那句话，照原样抄")
+    gate_parser.add_argument(
+        "--text", default=None, help="要检查的那句话，照原样抄；带 --demo 时可以不给"
+    )
     gate_parser.add_argument("--project", default=None)
     gate_parser.add_argument("--limit", type=int, choices=range(1, 21), default=3)
     gate_parser.add_argument(
@@ -3068,9 +3073,16 @@ def main() -> int:
         elif args.command == "demo":
             result = run_demo()
         elif args.command == "gate":
+            # --demo 本身就是"用自带样例试一次"，再让人补 --text 就等于把样例藏起来。
+            text = args.text if args.text else (GATE_DEMO_TEXT if args.demo else None)
+            if not text:
+                raise ValueError(
+                    'gate 要一句要检查的话：--text "…"。只想先看效果，就用 '
+                    '--demo --text "订单列表每页 20 条"'
+                )
             result = gate(
                 demo_root() if args.demo else root,
-                args.text,
+                text,
                 args.project,
                 args.limit,
                 demo=args.demo,
@@ -3078,14 +3090,14 @@ def main() -> int:
             if args.report:
                 target = report_target(
                     args.report,
-                    report_name(args.text, git_user_name()),
+                    report_name(text, git_user_name()),
                     "testing/break-cases/",
                 )
                 write_report(target, gate_report(result))
                 result["report"] = str(target)
                 # 名字不是 CI 认的那种时，把该用的名字直接给出来，别让人交了才红。
                 if not REPORT_NAME.match(target.name):
-                    result["report_rename"] = report_name(args.text, git_user_name())
+                    result["report_rename"] = report_name(text, git_user_name())
         elif args.command in {"brief", "show", "assess"}:
             state = load_state(root)
             events = read_events(root, state)
