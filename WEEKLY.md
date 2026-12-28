@@ -5,6 +5,12 @@
 
 ---
 
+## 2026-12-28 · registry 上写着 0.7.34，装下来是 0.7.12（0.7.35）
+
+- 现象：MCP registry 的 latest 记录版本 0.7.34，点进去 `packages[0].version` 是 **0.7.12**——从 0.7.13 起这个字段就没跟过版，release 只 bump `server.json` 的第 6 行。照 registry 装的人拿到的是两周前的包。
+- 做法：`server.json` 两处 version 写同一版；顺带补一条测试（`test_registry_package_points_at_the_version_being_published`），把「包版本必须等于 server 版本」钉住，下次漏改会直接红。
+- 验证：`intent --version` → 0.7.35；本机 `gate --demo --text "夜间对账批处理要跑两分钟"` 仍 `review_existing`、1 条、相似度 0.154（和对照实验页写的一致）；测试 238 → 239 全绿。
+
 ## 2026-12-28 · 三臂那张表里的对照从 3 条误命中回到 0：英文通用词不算专指了（0.7.34）
 
 - 现象：复跑三臂测试，`assess` 在 6 条无关任务里挡下 3 条（"rename the settings page title to Preferences"、"the PDF export lost its column headers"、"the dark theme toggle switches back on reload"），记录数 2.0；而 `BENCHMARK.md` 一直写着 0/6、1.33。文档没跟着代码跑，两边说的不是同一版。

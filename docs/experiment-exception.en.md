@@ -18,7 +18,7 @@ Now someone proposes: **"the nightly reconciliation batch takes two minutes."**
 | Written as a check (regex, `*.rules.ts`, policy file): `timeout > 8` goes red | the threshold only | a two-minute batch goes red — the exception is invisible to that line of code |
 | `intent gate --demo --text "夜间对账批处理要跑两分钟"` | the judgment with its condition and exception | `review_existing`: the exception is on screen for whoever looks |
 
-Output of the third (0.7.34, key fields only):
+Output of the third (0.7.35, key fields only):
 
 ```json
 {
