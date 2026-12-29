@@ -34,12 +34,35 @@ def _identifier(value: object, name: str) -> None:
 
 
 def _texts(value: object, name: str, *, allow_empty: bool = False) -> None:
-    if not isinstance(value, list) or (not value and not allow_empty):
-        raise ValueError(f"{name} must be a list of text")
+    """空列表和「给错了类型」是两件不同的事：前者是没想好，后者是格式不对。"""
+    if not isinstance(value, list):
+        tail = " (may be empty: [])" if allow_empty else ""
+        raise ValueError(f"{name} must be a list of text{tail}")
+    if not value and not allow_empty:
+        raise ValueError(f"{name} is empty: give at least one entry")
     for item in value:
         _text(item, name)
     if len(value) != len(set(value)):
         raise ValueError(f"Duplicate {name}")
+
+
+def _collect(errors: list[str], check) -> None:
+    """跑一项检查，出错就记下来：契约有九个字段，不该改一处报一处。"""
+    try:
+        check()
+    except ValueError as exc:
+        errors.append(str(exc))
+
+
+def _add(errors: list[str], message: str) -> None:
+    if message not in errors:
+        errors.append(message)
+
+
+def _report(errors: list[str]) -> None:
+    if not errors:
+        return
+    raise ValueError("\n".join(errors))
 
 
 def _source(value: object) -> None:
@@ -62,29 +85,48 @@ def _scope(value: dict, projects: dict | None) -> None:
 
 
 def validate_asset(asset: dict, projects: dict | None = None) -> None:
-    """校验资产契约；active 表示可检索的工程资产，不表示用户偏好。"""
+    """校验资产契约；active 表示可检索的工程资产，不表示用户偏好。
+
+    一次把该说的都说清：`asset-save` 的契约有九个必填字段，改一处报一处，
+    人就得来回交八趟才知道自己到底要写什么；缺的字段名一次给全，改一遍就够。
+    """
     if not isinstance(asset, dict) or asset.get("kind") not in KINDS:
-        raise ValueError("Unknown capability kind")
-    _identifier(asset.get("id"), "asset.id")
-    _scope(asset, projects)
+        raise ValueError(
+            "Unknown capability kind: use " + " / ".join(sorted(KINDS))
+        )
+    errors: list[str] = []
+    _collect(errors, lambda: _identifier(asset.get("id"), "asset.id"))
+    _collect(errors, lambda: _scope(asset, projects))
     if asset.get("status") not in STATUSES:
-        raise ValueError("Invalid capability status")
+        _add(
+            errors,
+            "Invalid capability status: use " + " / ".join(sorted(STATUSES)),
+        )
     for field in ("statement", "authoritative_ref"):
-        _text(asset.get(field), field)
+        _collect(errors, lambda field=field: _text(asset.get(field), field))
     for field in ("conditions", "exclusions", "keywords"):
-        _texts(asset.get(field), field)
-    _source(asset.get("source"))
-    _texts(asset.get("evidence"), "evidence", allow_empty=True)
-    if asset["status"] == "active" and not asset["evidence"]:
-        raise ValueError("Active capability requires evidence")
+        _collect(errors, lambda field=field: _texts(asset.get(field), field))
+    _collect(errors, lambda: _source(asset.get("source")))
+    evidence = asset.get("evidence")
+    _collect(errors, lambda: _texts(evidence, "evidence", allow_empty=True))
+    if asset.get("status") == "active" and isinstance(evidence, list) and not evidence:
+        _add(errors, "Active capability requires evidence")
     details = asset.get("details")
     if not isinstance(details, dict):
-        raise ValueError("details must be an object")
-    for field, field_type in DETAILS[asset["kind"]].items():
-        if field_type is list:
-            _texts(details.get(field), f"details.{field}")
-        else:
-            _text(details.get(field), f"details.{field}")
+        _add(errors, "details must be an object")
+    else:
+        for field, field_type in DETAILS[asset["kind"]].items():
+            if field_type is list:
+                _collect(
+                    errors,
+                    lambda field=field: _texts(details.get(field), f"details.{field}"),
+                )
+            else:
+                _collect(
+                    errors,
+                    lambda field=field: _text(details.get(field), f"details.{field}"),
+                )
+    _report(errors)
 
 
 def empty_catalog() -> dict:
@@ -99,26 +141,36 @@ def validate_use(usage: dict, catalog: dict, projects: dict | None = None) -> No
     """历史使用可指向现已退役资产；新使用的有效状态在规划时检查。"""
     if not isinstance(usage, dict):
         raise ValueError("Capability use must be an object")
-    _identifier(usage.get("id"), "use.id")
-    _scope(usage, projects)
-    _source(usage.get("source"))
-    if usage.get("result") not in {"unknown", "verified", "corrected"}:
-        raise ValueError("Invalid capability result")
-    _texts(usage.get("evidence"), "evidence", allow_empty=True)
-    if usage["result"] != "unknown" and not usage["evidence"]:
-        raise ValueError("Verified/corrected use requires evidence")
+    errors: list[str] = []
+    _collect(errors, lambda: _identifier(usage.get("id"), "use.id"))
+    _collect(errors, lambda: _scope(usage, projects))
+    _collect(errors, lambda: _source(usage.get("source")))
+    result = usage.get("result")
+    if result not in {"unknown", "verified", "corrected"}:
+        _add(errors, "Invalid capability result: use unknown / verified / corrected")
+    evidence = usage.get("evidence")
+    _collect(errors, lambda: _texts(evidence, "evidence", allow_empty=True))
+    if result in {"verified", "corrected"} and not (
+        isinstance(evidence, list) and evidence
+    ):
+        _add(errors, "Verified/corrected use requires evidence")
     assets = _asset_map(catalog)
     for field in ("retrieved_asset_ids", "used_asset_ids"):
-        _texts(usage.get(field), field, allow_empty=True)
-        for asset_id in usage[field]:
+        ids = usage.get(field)
+        _collect(errors, lambda field=field, ids=ids: _texts(ids, field, allow_empty=True))
+        if not isinstance(ids, list):
+            continue
+        for asset_id in ids:
             if asset_id not in assets:
-                raise ValueError("Capability use refers to unknown asset")
+                _add(errors, f"{field} refers to unknown asset: {asset_id}")
+                continue
             asset = assets[asset_id]
             if asset["scope"] == "project" and (
-                usage["scope"] != "project"
+                usage.get("scope") != "project"
                 or asset["project_id"] != usage.get("project_id")
             ):
-                raise ValueError("Capability use crosses project scope")
+                _add(errors, f"{field} crosses project scope: {asset_id}")
+    _report(errors)
 
 
 def validate_catalog(catalog: dict, projects: dict | None = None) -> None:
