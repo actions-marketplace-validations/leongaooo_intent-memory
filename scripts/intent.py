@@ -1409,6 +1409,138 @@ def learn_example(root: Path) -> dict:
     }
 
 
+ASSET_KINDS = ("module", "pitfall", "workflow")
+
+ASSET_EXAMPLES = {
+    "module": {
+        "id": "example-module",
+        "kind": "module",
+        "scope": "project",
+        "project_id": "your-project-id",
+        "status": "candidate",
+        "statement": "复用日期显示模块，统一分钟精度与空值显示",
+        "conditions": ["当前日期接口与调用约定已核对"],
+        "exclusions": ["接口、依赖或空值约定变化时停止采用并重新核验"],
+        "keywords": ["日期", "date_api"],
+        "source": {
+            "reference": "2026-12-25 的对话",
+            "quote": "日期显示别看文件名，走 date_api 那个入口",
+        },
+        "evidence": [],
+        "authoritative_ref": "src/tools/date_api.py",
+        "details": {
+            "reuse_points": ["统一分钟精度和空值显示"],
+            "interface": "minute(value: str | None) -> str；纯计算，不执行 I/O",
+        },
+    },
+    "pitfall": {
+        "id": "example-pitfall",
+        "kind": "pitfall",
+        "scope": "project",
+        "project_id": "your-project-id",
+        "status": "candidate",
+        "statement": "同名兼容入口与正式入口并存时，容易改错那一层",
+        "conditions": ["同一功能同时有兼容列表与共享入口"],
+        "exclusions": ["只剩一条入口时这个坑不成立，直接改那一条"],
+        "keywords": ["入口", "同名", "兼容"],
+        "source": {
+            "reference": "2026-12-25 的对话",
+            "quote": "结果不对别先改文件名看着像的那个",
+        },
+        "evidence": [],
+        "authoritative_ref": "src/render/order-table.tsx",
+        "details": {
+            "triggers": ["同名兼容列表与正式共享入口并存"],
+            "prechecks": [
+                "从调用入口追踪到实际渲染模块",
+                "核对字段与日期接口",
+            ],
+            "recovery": "只在实际责任层修复，并验证真实调用结果；不据文件名扩大修改。",
+        },
+    },
+    "workflow": {
+        "id": "example-workflow",
+        "kind": "workflow",
+        "scope": "project",
+        "project_id": "your-project-id",
+        "status": "candidate",
+        "statement": "改公共模块前先核契约，再动最小一处",
+        "conditions": ["改动落在别人也在用的公共模块上"],
+        "exclusions": ["只属于自己的私有分支，不必走这套核对"],
+        "keywords": ["公共模块", "契约", "回归"],
+        "source": {
+            "reference": "2026-12-25 的对话",
+            "quote": "公共的东西先核契约再动手，别直接改",
+        },
+        "evidence": [],
+        "authoritative_ref": "src/shared/columns.ts",
+        "details": {
+            "steps": [
+                "核对当前入口、接口、依赖、条件与例外",
+                "在责任层实施最小修改",
+                "执行有值、空值与回归检查",
+            ],
+            "acceptance": [
+                "实际入口产物符合当前契约",
+                "证据不足或入口改变时停止采用旧经验",
+            ],
+        },
+    },
+}
+
+
+def asset_example(root: Path, usage: bool = False, kind: str = "module") -> dict:
+    """一份能过校验的资产 / 使用记录模板：字段全填好，只把内容换成本人的。
+
+    只打印，不写库；`intent asset-save --example > asset.json` 就能拿到一份
+    能过校验的输入，省得第一次用的人对着报错猜 details 里到底要哪几个字段。
+    使用记录的模板挑库里第一份 active 资产，所以打出来就能直接记上。
+    """
+    if not usage and kind not in ASSET_KINDS:
+        raise ValueError(
+            "资产形态只有 " + " / ".join(ASSET_KINDS) + " 三种：--example pitfall"
+        )
+    try:
+        state = load_state(root)
+        projects = state.get("projects") or {}
+    except (OSError, ValueError):
+        state, projects = {"projects": {}}, {}
+    project_id = sorted(projects)[0] if projects else "your-project-id"
+    if not usage:
+        example = deepcopy(ASSET_EXAMPLES[kind])
+        example["project_id"] = project_id
+        return example
+    try:
+        catalog = read_capabilities(root, state)
+    except (OSError, ValueError):
+        catalog = {"assets": []}
+    active = [
+        item for item in catalog.get("assets") or [] if item.get("status") == "active"
+    ]
+    if not active:
+        raise ValueError(
+            "库里还没有 active 资产能记用：候选（candidate）只是存下来，"
+            "要能被记用得先把它改成 active 并填上证据"
+            "（intent asset-save --example 打印的那份里就是这两处）。"
+        )
+    asset = active[0]
+    usage_record = {
+        "id": "use-example-asset",
+        "scope": asset["scope"],
+        "source": {
+            "reference": "2026-12-25 的对话",
+            "quote": "这次照它做的，结论对得上",
+        },
+        "retrieved_asset_ids": [asset["id"]],
+        "used_asset_ids": [asset["id"]],
+        "result": "unknown",
+        "evidence": [],
+    }
+    if asset["scope"] == "project":
+        usage_record["project_id"] = asset["project_id"]
+    return usage_record
+
+
 def learn_from_flags(root: Path, args) -> dict:
     """把命令行上的几个字段拼成一条判断，再走同一条 learn。
 
@@ -2504,13 +2636,25 @@ def main() -> int:
     asset_show = add_command("asset-show", "按 id 看一份资产的全文")
     asset_show.add_argument("--id", required=True)
     asset_show.add_argument("--project")
-    for command, line in (
-        ("asset-save", "存一份资产，要 --input 与当前 revision"),
-        ("asset-use", "记一次资产被用上，要 --input 与当前 revision"),
-    ):
-        asset_writer = add_command(command, line)
-        asset_writer.add_argument("--input", type=Path, required=True)
-        asset_writer.add_argument("--expected-revision", type=int, required=True)
+    asset_save = add_command("asset-save", "存一份资产，要 --input 与当前 revision")
+    asset_save.add_argument("--input", type=Path)
+    asset_save.add_argument("--expected-revision", type=int)
+    asset_save.add_argument(
+        "--example",
+        nargs="?",
+        const="module",
+        default=None,
+        help="打印一份能过校验的资产模板（只输出 JSON，不写库），"
+        "可指明形态：--example pitfall",
+    )
+    asset_use = add_command("asset-use", "记一次资产被用上，要 --input 与当前 revision")
+    asset_use.add_argument("--input", type=Path)
+    asset_use.add_argument("--expected-revision", type=int)
+    asset_use.add_argument(
+        "--example",
+        action="store_true",
+        help="打印一份能直接记上的使用记录（挑库里第一份 active 资产，只输出 JSON）",
+    )
     for command, line in (
         ("init", "建库骨架：只写 data/，不动宿主"),
         ("index", "重建检索索引；索引丢了也能从状态重建"),
@@ -2699,12 +2843,39 @@ def main() -> int:
                 print(hint, file=sys.stderr)
             result = {"revision": revision}
         elif args.command in {"asset-save", "asset-use"}:
-            result = save_capability_input(
-                root,
-                read_json(args.input),
-                args.expected_revision,
-                usage=args.command == "asset-use",
-            )
+            usage = args.command == "asset-use"
+            if getattr(args, "example", None):
+                result = asset_example(
+                    root,
+                    usage=usage,
+                    kind=None if usage else (args.example or "module"),
+                )
+                if not os.environ.get("INTENT_NO_TIPS"):
+                    if usage:
+                        print(
+                            "想记成 verified 就把 result 换成 verified，"
+                            "并把真实证据填进 evidence。",
+                            file=sys.stderr,
+                        )
+                    else:
+                        print(
+                            "模板存进去是候选（candidate）：要让 assets / brief 真挑到它，"
+                            "把 status 改成 active 并填上证据。",
+                            file=sys.stderr,
+                        )
+            elif args.input is None or args.expected_revision is None:
+                raise ValueError(
+                    f"{args.command} 要 --input 与 --expected-revision"
+                    "（资产库的当前 revision 用 intent assets 看）；"
+                    f"先看一份填满的样子：intent {args.command} --example"
+                )
+            else:
+                result = save_capability_input(
+                    root,
+                    read_json(args.input),
+                    args.expected_revision,
+                    usage=usage,
+                )
         elif args.command in {"assets", "asset-show"}:
             state = load_state(root)
             catalog = read_capabilities(root, state)
