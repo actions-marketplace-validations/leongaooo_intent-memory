@@ -85,5 +85,5 @@
     "github_marketplace": "https://github.com/marketplace/actions/intent-memory-judgment-gate"
   },
   "verify_install": "intent check prints four rows (store / project / hook / skill); any row that is not 通过 is the one to fix next",
-  "updated": "2026-12-28"
+  "updated": "2026-12-29"
 }
