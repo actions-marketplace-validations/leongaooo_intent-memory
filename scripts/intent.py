@@ -2708,9 +2708,14 @@ def main() -> int:
         elif args.command in {"assets", "asset-show"}:
             state = load_state(root)
             catalog = read_capabilities(root, state)
+            # --project / --workspace 明确指名时按指名的来；都没给就按当前目录，
+            # 与 brief / show 同一个默认视角。少了这层，站在已登记的仓库里
+            # asset-save 刚回一个 id、assets 与 asset-show 却说当前作用域里没有
+            # 这份资产——同一目录里 check 认得出项目、资产却看不见，人只会以为
+            # 存丢了，然后重复存一遍。
             project_id = resolve_project(
                 state, args.project, getattr(args, "workspace", None)
-            )
+            ) or resolve_project(state, None, os.getcwd())
             if args.command == "assets":
                 result = capability_tools().select_assets(
                     catalog,
