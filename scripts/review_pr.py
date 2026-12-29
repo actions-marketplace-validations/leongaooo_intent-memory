@@ -100,6 +100,8 @@ def render(hits: list[dict], lines: int, rules: int) -> str:
     for hit in hits:
         out.append(f"**可能违反**：{hit['statement']}")
         out.append(f"> {hit['place']} `+{hit['text']}`")
+        if hit.get("conditions"):
+            out.append(f"条件：{'；'.join(hit['conditions'])}")
         if hit.get("reason"):
             out.append(f"理由：{hit['reason']}")
         for exclusion in hit.get("exclusions") or []:
