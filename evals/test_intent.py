@@ -1287,6 +1287,61 @@ class IntentTests(unittest.TestCase):
             state["projects"]["my-repo"]["workspaces"], [str(workspace)]
         )
 
+    def test_project_without_workspace_binds_the_directory_it_ran_in(self) -> None:
+        """站在仓库里跑 project 没给 --workspace：绑当前目录，别建一个死的项目。"""
+        here = Path(self.temporary.name) / "repo"
+        here.mkdir()
+        with patch.object(intent.os, "getcwd", return_value=str(here)):
+            result = intent.register_project(
+                self.root,
+                argparse.Namespace(
+                    id="demo",
+                    name="demo",
+                    intent="合成项目目标",
+                    workspace=None,
+                    expected_revision=0,
+                ),
+            )
+        self.assertEqual(result["workspaces"], [str(here)], result)
+        state = intent.load_state(self.root)
+        self.assertEqual(state["projects"]["demo"]["workspaces"], [str(here)])
+
+    def test_chinese_project_name_borrows_the_repo_directory_as_id(self) -> None:
+        """中文名的仓库：id 借目录名，不能静悄悄建成占位的 this-repo。"""
+        workspace = Path(self.temporary.name) / "w2"
+        workspace.mkdir()
+        result = intent.register_project(
+            self.root,
+            argparse.Namespace(
+                id=None,
+                name="演示",
+                intent="把决策沉淀下来",
+                workspace=[str(workspace)],
+                expected_revision=None,
+            ),
+        )
+        self.assertEqual(result["project_id"], "w2", "没 ASCII 就按目录名折")
+        state = intent.load_state(self.root)
+        self.assertEqual(state["projects"]["w2"]["name"], "演示")
+
+    def test_unsluggable_name_and_directory_ask_for_an_id_instead(self) -> None:
+        """名字和目录都折不出 id 时，明确要 --id，不落一个占位项目。"""
+        workspace = Path(self.temporary.name) / "中文目录"
+        workspace.mkdir()
+        with self.assertRaises(ValueError) as caught:
+            intent.register_project(
+                self.root,
+                argparse.Namespace(
+                    id=None,
+                    intent="x",
+                    name="演示",
+                    workspace=[str(workspace)],
+                    expected_revision=None,
+                ),
+            )
+        self.assertIn("--id", str(caught.exception))
+        self.assertNotIn("this-repo", intent.load_state(self.root)["projects"])
+
     def test_demo_says_what_it_hit_without_any_setup(self) -> None:
         """装完第一条命令就该看见它拦住一句话，而不是先读一段 JSON。"""
         result = intent.run_demo()
@@ -1318,6 +1373,23 @@ class IntentTests(unittest.TestCase):
         self.assertIn("还没登记过任何项目", msg)
         self.assertIn("intent project", msg)
         self.assertNotIn("已登记的是：", msg)
+
+    def test_a_project_without_workspace_is_flagged_in_the_list(self) -> None:
+        """老库里注册过但没绑工作区的项目，按目录找不到它，名单里要点明。"""
+        line = intent.registered_projects_line(
+            {"projects": {"demo": {"name": "演示项目", "workspaces": []}}}
+        )
+        self.assertIn("demo（演示项目）", line)
+        self.assertIn("没绑工作区，按目录找不到它", line)
+        self.assertIn("--workspace <目录>", line, "要给出补目录的命令")
+        self.assertNotIn("）：", line, "别在空列表后面留个空括号")
+
+    def test_a_project_bound_to_a_workspace_stays_plain(self) -> None:
+        """绑好目录的项目就照旧列名，别加多余注解和补目录提示。"""
+        line = intent.registered_projects_line(
+            {"projects": {"demo": {"name": "演示项目", "workspaces": ["D:/repo"]}}}
+        )
+        self.assertEqual(line, "已登记的是：demo（演示项目）")
 
     def test_gate_answers_the_ci_question_in_one_command(self) -> None:
         """报漏判不该从「照 action.yml 造一份 JSON」开始。"""
