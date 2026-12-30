@@ -1764,23 +1764,25 @@ def project_id_from(name: str, workspaces: list[str] | None) -> str:
             return slug
     raise ValueError(
         f"项目 id 折不出来：名字「{name}」里没有能当 id 的字母或数字，"
-        f"目录名（{'、'.join(workspaces or []) or '没给 --workspace'}）也一样。\n"
+        f"目录名（{'、'.join(workspaces or []) or '没绑目录'}）也一样。\n"
         "  直接指定一个：intent project --id <小写英文-id> "
         f'--name "{name}" --intent <这个项目要做什么> --workspace <目录>'
     )
 
 
 def register_project(root: Path, args: argparse.Namespace) -> dict:
-    project_id = args.id or project_id_from(args.name, args.workspace)
-    require_id(project_id, "project ID")
-    require_text(args.name, "project name")
-    require_text(args.intent, "project intent")
     # 站在仓库里登记却没给 --workspace（None）：直接绑当前目录。否则建成一个不绑任何
     # 目录的项目，之后在这仓库里 learn / brief 还是认不出它，等于白登记一次。
     # 显式给空列表 [] 是"刻意不绑"，照旧不绑。
+    # 先定 workspaces 再折 id：折 id 要借目录名，站在仓库里没给 --workspace 时
+    # 那个目录就是当前目录——两边用同一份，别一边借用、一边当"没给"。
     workspaces = (
         [str(Path(os.getcwd()))] if args.workspace is None else list(args.workspace)
     )
+    project_id = args.id or project_id_from(args.name, workspaces)
+    require_id(project_id, "project ID")
+    require_text(args.name, "project name")
+    require_text(args.intent, "project intent")
     with write_lock(root):
         authorize(root)
         state = load_state(root)
@@ -3440,7 +3442,12 @@ def main() -> int:
     project.add_argument("--id", help="默认按 --name 折成小写连字符")
     project.add_argument("--name", required=True)
     project.add_argument("--intent", required=True)
-    project.add_argument("--workspace", action="append", default=[])
+    project.add_argument(
+        "--workspace",
+        action="append",
+        default=None,
+        help="登记到哪个目录，可重复；不给就绑当前目录",
+    )
     project.add_argument(
         "--expected-revision", type=int, help="默认读当前版本号，并发写才需要显式传"
     )

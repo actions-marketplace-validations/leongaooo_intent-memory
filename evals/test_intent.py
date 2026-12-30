@@ -1306,6 +1306,24 @@ class IntentTests(unittest.TestCase):
         state = intent.load_state(self.root)
         self.assertEqual(state["projects"]["demo"]["workspaces"], [str(here)])
 
+    def test_chinese_name_in_a_repo_borrows_that_directory_as_id(self) -> None:
+        """站在仓库里、名字中文、没给 --workspace：id 借当前目录名，别报「折不出来」。"""
+        here = Path(self.temporary.name) / "smoke-shop"
+        here.mkdir()
+        with patch.object(intent.os, "getcwd", return_value=str(here)):
+            result = intent.register_project(
+                self.root,
+                argparse.Namespace(
+                    id=None,
+                    name="冒烟店",
+                    intent="验证一条命令跑通",
+                    workspace=None,
+                    expected_revision=0,
+                ),
+            )
+        self.assertEqual(result["project_id"], "smoke-shop")
+        self.assertEqual(result["workspaces"], [str(here)])
+
     def test_chinese_project_name_borrows_the_repo_directory_as_id(self) -> None:
         """中文名的仓库：id 借目录名，不能静悄悄建成占位的 this-repo。"""
         workspace = Path(self.temporary.name) / "w2"
