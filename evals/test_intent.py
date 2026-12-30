@@ -1580,6 +1580,51 @@ class IntentTests(unittest.TestCase):
         self.assertIn("intent-gate.yml", done.stdout)
         self.assertIn("leongaooo/intent-memory@v", done.stdout)
 
+    def test_printed_workflow_names_the_project_the_gate_will_check(self) -> None:
+        """`check --workflow` 打出来的那份，得带上这个目录实际登记的项目 id。
+
+        action 的 `project` 入参默认是 "default"；模板里不写这一行，凡是项目 id
+        不是 "default" 的仓库，照文档「存下来就能跑」存好，第一次跑就是
+        `Unknown project` 直接红，而人只会以为门禁坏了。
+        """
+        import subprocess
+        import sys
+
+        workspace = Path(self.temporary.name) / "backend"
+        workspace.mkdir()
+        intent.register_project(
+            self.root,
+            argparse.Namespace(
+                id="orders",
+                name="backend-api",
+                intent="订单后端",
+                workspace=[str(workspace)],
+                expected_revision=None,
+            ),
+        )
+        event_id = self.save(feedback(scope="project", project_id="orders"))
+        intent.apply(self.root, event_id, 1)
+        done = subprocess.run(
+            f'"{sys.executable}" -X utf8 "{SKILL_ROOT / "scripts/intent.py"}" '
+            f'--root "{self.root}" check --workflow --cwd "{workspace}"',
+            shell=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("          project: orders", done.stdout, "门禁得查这个仓库自己的项目")
+        self.assertNotIn("project: default", done.stdout, "写 default 就是查错项目")
+        # 同一份东西里 project 只该出现一次，别把 action 的入参写成两行。
+        gate = done.stdout.split("存到 .github/workflows/intent-gate.yml：", 1)[1]
+        self.assertEqual(gate.count("project:"), 1)
+
+    def test_workflow_template_without_a_project_stays_untouched(self) -> None:
+        """拿不到项目 id 时不许瞎编一个：宁可按模板原样，也不写错项目。"""
+        self.assertEqual(intent.workflow_yaml(None), intent.WORKFLOW_TEMPLATE)
+        self.assertEqual(intent.workflow_yaml(""), intent.WORKFLOW_TEMPLATE)
+        self.assertIn("          project: orders", intent.workflow_yaml("orders"))
+
     def test_init_points_at_the_rules_the_repo_already_has(self) -> None:
         plain = Path(self.temporary.name) / "plain"
         plain.mkdir()
