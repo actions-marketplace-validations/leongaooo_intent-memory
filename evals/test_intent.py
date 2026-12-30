@@ -362,6 +362,41 @@ class IntentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             intent.resolve_project(state, None, workspace)
 
+    def test_ambiguous_workspace_names_both_projects_and_the_next_step(self) -> None:
+        """目录重叠时别只说 Ambiguous：点名是哪几个项目、各自绑哪，再给下一步。"""
+        parent = str(self.root / "product")
+        child = parent + "/shop"
+        state = {
+            "projects": {
+                "outer": {"name": "外层项目", "workspaces": [parent]},
+                "inner": {"name": "子项目", "workspaces": [child]},
+                "other": {"name": "别的项目", "workspaces": [str(self.root / "x")]},
+            }
+        }
+        with self.assertRaises(ValueError) as caught:
+            intent.resolve_project(state, None, child + "/src")
+        msg = str(caught.exception)
+        self.assertIn("同时登记在 2 个项目下", msg)
+        self.assertIn("「outer」（外层项目）", msg)
+        self.assertIn("「inner」（子项目）", msg)
+        self.assertNotIn("other", msg, "没命中的项目不要列进来")
+        self.assertIn("--project <id>", msg, "要给能照抄的指定方式")
+
+    def test_explicit_project_that_does_not_match_the_directory_is_named(self) -> None:
+        """显式指定了项目却和目录对不上时，说清是哪个项目对不上。"""
+        workspace = str(self.root / "product")
+        state = {
+            "projects": {
+                "alpha": {"name": "甲", "workspaces": [workspace]},
+                "beta": {"name": "乙", "workspaces": [str(self.root / "w2")]},
+            }
+        }
+        with self.assertRaises(ValueError) as caught:
+            intent.resolve_project(state, "beta", workspace)
+        msg = str(caught.exception)
+        self.assertIn("你说的项目「beta」跟这个目录对不上", msg)
+        self.assertIn("「alpha」（甲）", msg)
+
     def test_assess_duplicate_is_advisory_and_defect_keeps_receipt(self) -> None:
         rule_id = intent.learn(self.root, feedback(), 0)["event_id"]
         event = feedback(kind="technical-defect")
