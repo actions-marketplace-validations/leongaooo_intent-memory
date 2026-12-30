@@ -2033,6 +2033,14 @@ def learn_from_flags(root: Path, args) -> dict:
         try:
             project_id = resolve_project(state, None, os.getcwd())
         except ValueError as exc:
+            detail = str(exc).strip()
+            if any("\u4e00" <= ch <= "\u9fff" for ch in detail):
+                # 认目录这层已经把「同时命中哪几个项目、各自绑哪个目录」说清了，
+                # 别再拿一句更短的话盖掉它；只补一句这条决定该记给谁。
+                raise ValueError(
+                    detail + "\n  （这条决定记给谁？加 --project <id> 指定一个："
+                    + "、".join(projects) + "）"
+                ) from exc
             raise ValueError(
                 "这个目录同时登记给好几个项目，分不清该记给谁；"
                 "加 --project <id> 说清一个：" + "、".join(projects)

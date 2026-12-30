@@ -139,7 +139,9 @@ class LearnResolvesCwdTest(unittest.TestCase):
         self.register("copy", self.work)
         done = run(LEARN_ARGS, self.home, self.work)
         self.assertEqual(done.returncode, 1)
-        self.assertIn("分不清", done.stderr)
+        # 认目录这层点名了同时命中的两个项目；learn 再补一句该记给谁
+        self.assertIn("shop", done.stderr)
+        self.assertIn("copy", done.stderr)
         self.assertIn("--project", done.stderr)
 
 
