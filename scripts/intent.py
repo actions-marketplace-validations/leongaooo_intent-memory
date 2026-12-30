@@ -1730,8 +1730,38 @@ def import_apply(root: Path, payload: dict, expected_revision: int) -> dict:
     }
 
 
+def slugify_optional(text: str) -> str | None:
+    """能折出 id 就给，全中文／全符号这类折不出来的返回 None。
+
+    与 slugify 的区别只在"折不出来怎么办"：这里交回调用方决定，别静默用占位符。
+    """
+    slug = slugify(text)
+    return None if slug == "this-repo" else slug
+
+
+def project_id_from(name: str, workspaces: list[str] | None) -> str:
+    """从名字折项目 id；名字折不出来就借仓库目录名。都不行就问人要。
+
+    以前一律退回占位符 `this-repo`：中文名的仓库登记完，learn / brief 里全是
+    this-repo，人会以为就是自己取的名。
+    """
+    slug = slugify_optional(name)
+    if slug:
+        return slug
+    for workspace in workspaces or []:
+        slug = slugify_optional(Path(workspace).name)
+        if slug:
+            return slug
+    raise ValueError(
+        f"项目 id 折不出来：名字「{name}」里没有能当 id 的字母或数字，"
+        f"目录名（{'、'.join(workspaces or []) or '没给 --workspace'}）也一样。\n"
+        "  直接指定一个：intent project --id <小写英文-id> "
+        f'--name "{name}" --intent <这个项目要做什么> --workspace <目录>'
+    )
+
+
 def register_project(root: Path, args: argparse.Namespace) -> dict:
-    project_id = args.id or slugify(args.name)
+    project_id = args.id or project_id_from(args.name, args.workspace)
     require_id(project_id, "project ID")
     require_text(args.name, "project name")
     require_text(args.intent, "project intent")
