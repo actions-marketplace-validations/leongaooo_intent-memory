@@ -301,6 +301,7 @@ Step summary 永远有一张表：相似度、scope、命中的判断原文。`f
 - `evals/paired_lab.py`：两个全新执行者，一个空库、一个合成学习库，跑同一批任务；只记录任务匹配差异，**不**声称为业务收益。
 - `evals/independent_lab.py`：任务逐轮揭示、答案封存，预留任务由另一个执行者处理。
 - `evals/simulation_lab.py`：每个种子 20 项契约检查——多轮学习、纠偏、项目隔离、预算、崩溃恢复、并发写者、判定器错误负对照，外加一个「等长干扰」对照，让「0 → 5」的召回差不可能是提示长度造成的。
+- `evals/rules_survey/`：167 个仓库的 228 个 `AGENTS.md` / `CLAUDE.md`，每个钉在 commit 上——7079 条规则里 26.2% 写了适用条件，**只有 3.5% 写了失效边界**；173 条带阈值的规则里只有 8.7% 说了这个数什么时候不成立。故意放宽的词表把上界顶到 5.2%。每个计数都在 [`rows.json`](evals/rules_survey/rows.json) 里，引用的总数和数据对不上构建就红——长文见 [每二十八个规则，只有一个写了它什么时候不成立](https://leongaooo.github.io/intent-memory/note-rules-that-say-unless.html)。
 
 报告自带 `claims` 区块，写清它能支撑什么、不能支撑什么（`improvement_over_cold: existence_only`、`agent_behavior: false`）。先读它再读数字：那是结论的边界，不是免责声明。
 
@@ -330,6 +331,8 @@ python -X utf8 -m unittest discover -s evals -p "test_*.py" -v
 ## 想加一套你职业的六件事
 
 体验页十一套预设大部分是我一个人写的，覆盖不了多少行业。给你的职业加一套，改一个文件、跑两条命令，不用碰前端——格式和踩坑说明在 [CONTRIBUTING.md](CONTRIBUTING.md)。不想从零想：[#2](https://github.com/leongaooo/intent-memory/issues/2) 里有一个能直接抄的骨架；目前有四套是外面的人提的：法务套（PR #5）、测试套（PR #8）、AI 产品实习生套（PR #10）、数据分析师套（PR #13），都成了岗位卡。
+
+边界也能这么交：一条规则，配一句「但是」——条件、例外、理由，加本人原话，一个 JSON 文件就够，格式见 [`examples/boundaries/`](examples/boundaries/README.md)。上面那份调查量出来的正是这个形状缺了 96.5% 的时间，每条样本都会变成 `assess` 的测试语料。[#85](https://github.com/leongaooo/intent-memory/issues/95) 收这类样本，不想开 PR 就走 [表单](https://github.com/leongaooo/intent-memory/issues/new?template=boundary.yml)。
 
 ## 设计约束
 

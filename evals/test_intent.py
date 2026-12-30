@@ -392,6 +392,143 @@ class IntentTests(unittest.TestCase):
                 state, intent.read_events(self.root, state), [local_id], None
             )
 
+    def test_show_missing_item_lists_the_ids_the_store_has(self) -> None:
+        """`show --id` 打错时，原来只说 not found；现在得把库里有的 id 摆出来。"""
+        rule_id = intent.learn(self.root, feedback(), 0)["event_id"]
+        state = intent.load_state(self.root)
+        with self.assertRaises(ValueError) as caught:
+            intent.show_items(
+                state, intent.read_events(self.root, state), ["e-nope"], None
+            )
+        message = str(caught.exception)
+        self.assertIn("库里没有 id「e-nope」", message)
+        self.assertIn(rule_id, message)
+        self.assertIn("intent search --query", message)
+
+    def test_show_missing_item_in_an_empty_store_points_at_record_and_demo(
+        self,
+    ) -> None:
+        """空库打错 id 时，得指向「先记一条」与 `intent demo`，别让人以为库坏了。"""
+        state = intent.load_state(self.root)
+        with self.assertRaises(ValueError) as caught:
+            intent.show_items(
+                state, intent.read_events(self.root, state), ["e-nope"], None
+            )
+        message = str(caught.exception)
+        self.assertIn("还没记过任何东西", message)
+        self.assertIn("intent record --input", message)
+        self.assertIn("intent demo", message)
+
+    def test_show_item_of_another_project_names_the_owner(self) -> None:
+        """拿别的项目的 id 查时，要说它属于哪个项目，而不是只说找不到。"""
+        self.project("alpha", 0)
+        self.project("beta", 1)
+        local_id = intent.learn(
+            self.root, feedback(scope="project", project_id="alpha"), 2
+        )["event_id"]
+        state = intent.load_state(self.root)
+        with self.assertRaises(ValueError) as caught:
+            intent.show_items(
+                state, intent.read_events(self.root, state), [local_id], "beta"
+            )
+        message = str(caught.exception)
+        self.assertIn("是项目「alpha」下的判断", message)
+        self.assertIn(f"intent show --id {local_id} --project alpha", message)
+
+    def test_brief_candidate_hint_uses_the_id_flag_show_requires(self) -> None:
+        """`show` 只吃 --id；提示语必须照着敲得通。"""
+        self.project("alpha", 0)
+        intent.learn(
+            self.root,
+            feedback(status="candidate", statement="同类问题优先复用已确认判断（待确认）"),
+            1,
+        )
+        state = intent.load_state(self.root)
+        hint = intent.build_brief(state, [], "已确认判断", "alpha")["candidate_hint"]
+        self.assertIn("intent show --id <id>", hint["note"])
+        self.assertNotIn("intent show <id>", hint["note"])
+
+    def test_plan_event_on_an_unregistered_project_lists_the_registered_ones(
+        self,
+    ) -> None:
+        """往没登记的项目里落事件时，要说清这个项目不存在、库里有哪些、怎么登记。"""
+        state = intent.load_state(self.root)
+        event = feedback(
+            event_id="e-plan-ghost",
+            scope="project",
+            project_id="ghost",
+            kind="project-decision",
+        )
+        with self.assertRaises(ValueError) as caught:
+            intent.plan_event(state, event)
+        message = str(caught.exception)
+        self.assertIn("项目「ghost」还没登记", message)
+        self.assertIn("还没登记过任何项目", message)
+        self.assertIn("intent project --id ghost", message)
+        self.project("alpha", 0)
+        state = intent.load_state(self.root)
+        with self.assertRaises(ValueError) as caught:
+            intent.plan_event(state, event)
+        self.assertIn("alpha（alpha）", str(caught.exception))
+
+    def test_plan_event_supersede_with_an_unknown_target_lists_the_ids(
+        self,
+    ) -> None:
+        """替代一个不存在的 id 时，别只说 missing；把现有判断摆出来。"""
+        rule_id = intent.learn(self.root, feedback(), 0)["event_id"]
+        state = intent.load_state(self.root)
+        with self.assertRaises(ValueError) as caught:
+            intent.plan_event(
+                state, feedback(event_id="e-plan-1", supersedes="e-nope")
+            )
+        message = str(caught.exception)
+        self.assertIn("「e-nope」在库里不存在", message)
+        self.assertIn(rule_id, message)
+        self.assertIn("intent search --query", message)
+
+    def test_plan_event_supersede_of_a_retired_rule_names_its_status(self) -> None:
+        """拿已经关掉的判断当替代对象时，要说它现在是什么状态、怎么看。"""
+        rule_id = intent.learn(self.root, feedback(), 0)["event_id"]
+        state = intent.load_state(self.root)
+        state["rules"][0]["status"] = "withdrawn"
+        with self.assertRaises(ValueError) as caught:
+            intent.plan_event(
+                state, feedback(event_id="e-plan-2", supersedes=rule_id)
+            )
+        message = str(caught.exception)
+        self.assertIn(f"「{rule_id}」现在已经是 withdrawn", message)
+        self.assertIn(f"intent show --id {rule_id}", message)
+
+    def test_plan_event_scope_change_names_both_sides(self) -> None:
+        """替代时偷偷换归属，得说清旧的是全局、新的是哪个项目。"""
+        self.project("alpha", 0)
+        global_id = intent.learn(self.root, feedback(), 1)["event_id"]
+        state = intent.load_state(self.root)
+        event = feedback(
+            event_id="e-plan-3",
+            scope="project",
+            project_id="alpha",
+            kind="project-decision",
+            supersedes=global_id,
+        )
+        with self.assertRaises(ValueError) as caught:
+            intent.plan_event(state, event)
+        message = str(caught.exception)
+        self.assertIn("是全局的", message)
+        self.assertIn("项目「alpha」", message)
+        self.assertIn("单独发一条明确的判断", message)
+
+    def test_plan_event_derived_from_an_unknown_parent_names_the_id(self) -> None:
+        """祖先版 id 写错时，点出这个 id，而不是只说 unknown parent。"""
+        state = intent.load_state(self.root)
+        with self.assertRaises(ValueError) as caught:
+            intent.plan_event(
+                state, feedback(event_id="e-plan-4", derived_from=["e-ghost"])
+            )
+        message = str(caught.exception)
+        self.assertIn("「e-ghost」在库里不存在", message)
+        self.assertIn("derived_from", message)
+
     def test_outcome_requires_evidence_and_existing_rule(self) -> None:
         rule_id = intent.learn(self.root, feedback(), 0)["event_id"]
         with self.assertRaises(ValueError):
@@ -634,7 +771,7 @@ class IntentTests(unittest.TestCase):
 
     def test_init_preserves_data_and_new_install_is_disabled(self) -> None:
         self.authorize(False)
-        with self.assertRaisesRegex(ValueError, "disabled"):
+        with self.assertRaisesRegex(ValueError, "写入默认是关的"):
             self.save(feedback())
         intent.initialize(self.root)
         self.assertFalse(
@@ -707,13 +844,13 @@ class IntentTests(unittest.TestCase):
     def test_learn_conflict_and_invalid_project_do_not_publish(self) -> None:
         with self.assertRaisesRegex(ValueError, "Revision conflict"):
             intent.learn(self.root, feedback(), 3)
-        with self.assertRaisesRegex(ValueError, "Register the project"):
+        with self.assertRaisesRegex(ValueError, "「unknown」还没登记"):
             intent.learn(self.root, feedback(scope="project", project_id="unknown"), 0)
         self.assertEqual(list((self.root / "data/inbox").glob("*.json")), [])
 
     def test_learn_preserves_authorization_and_lock_boundaries(self) -> None:
         self.authorize(False)
-        with self.assertRaisesRegex(ValueError, "disabled"):
+        with self.assertRaisesRegex(ValueError, "写入默认是关的"):
             intent.learn(self.root, feedback(), 0)
         self.authorize(True)
         with intent.write_lock(self.root):
@@ -786,7 +923,7 @@ class IntentTests(unittest.TestCase):
         new_id = self.save(
             feedback(scope="project", project_id="alpha", supersedes=old_id)
         )
-        with self.assertRaisesRegex(ValueError, "Scope change"):
+        with self.assertRaisesRegex(ValueError, "归属对不上"):
             intent.apply(self.root, new_id, 2)
         self.assertEqual(intent.load_state(self.root)["rules"][0]["status"], "active")
 
@@ -885,11 +1022,13 @@ class IntentTests(unittest.TestCase):
         intent.apply(self.root, event_id, 0)
         index = self.root / "data/index.md"
         index.write_text("stale", encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "Index stale"):
+        with self.assertRaises(intent.StoreCheckError) as caught:
             intent.check(self.root)
+        self.assertIn("data/index.md", str(caught.exception))
+        self.assertIn("intent index", str(caught.exception), "得给出那条真能修好的命令")
         intent.save_index(self.root, intent.load_state(self.root))
         (self.root / "data/inbox" / f"{event_id}.json").unlink()
-        with self.assertRaisesRegex(ValueError, "history is missing"):
+        with self.assertRaisesRegex(ValueError, "少了已经应用过的事件"):
             intent.check(self.root)
 
     def test_history_replay_detects_candidate_promoted_outside_cli(self) -> None:
@@ -898,7 +1037,7 @@ class IntentTests(unittest.TestCase):
         state = intent.load_state(self.root)
         state["rules"][0]["status"] = "active"
         intent.commit_state(self.root, state)
-        with self.assertRaisesRegex(ValueError, "disagree with applied source history"):
+        with self.assertRaisesRegex(ValueError, "判断跟已应用的事件历史对不上"):
             intent.check(self.root)
 
     def test_drift_report_names_the_rule_and_the_field(self) -> None:
@@ -1045,7 +1184,7 @@ class IntentTests(unittest.TestCase):
             target.symlink_to(source)
         except OSError as error:
             self.skipTest(f"Host does not permit symlink creation: {error}")
-        with self.assertRaisesRegex(ValueError, "Linked path"):
+        with self.assertRaisesRegex(ValueError, "符号链接"):
             intent.export_files(self.root, "public")
 
     def test_failed_commit_does_not_partially_supersede(self) -> None:
@@ -1109,6 +1248,16 @@ class IntentTests(unittest.TestCase):
         self.assertIn("--quote", intent.INIT_WRITE_HINT)
         self.assertIn("关", intent.INIT_WRITE_HINT, "得说清是默认关，不是装坏了")
 
+    def test_writes_off_names_the_command_that_opens_it(self) -> None:
+        """写入关着时，被拦下来的那条命令得顺手给出开写入的命令，不能只丢一句英文墙。"""
+        self.authorize(False)
+        with self.assertRaises(ValueError) as caught:
+            intent.authorize(self.root)
+        message = str(caught.exception)
+        self.assertIn("intent authorize --source", message)
+        self.assertIn("写入默认是关的", message)
+        self.assertIn("--quote", message)
+
     def test_the_project_command_printed_to_new_users_actually_runs(self) -> None:
         """提示里那条命令要能原样跑通，不然就是把死路写在了脸上。
 
@@ -1150,6 +1299,25 @@ class IntentTests(unittest.TestCase):
         fresh = intent.format_demo({"candidates": [], "next_action": "record_new_evidence"})
         self.assertIn("record_new_evidence", fresh)
         self.assertIn("不拦", fresh)
+
+    def test_brief_with_unknown_project_lists_the_registered_ones(self) -> None:
+        """--project 写错时，点名写错的值、列出已登记的 id、给登记命令。"""
+        project_id = self.register_demo_project()
+        state = intent.load_state(self.root)
+        with self.assertRaises(ValueError) as caught:
+            intent.build_brief(state, [], "", "nope", 5, 6000)
+        msg = str(caught.exception)
+        self.assertIn("「nope」不存在", msg, "要点名写错的那个值")
+        self.assertIn(project_id, msg, "要列出已登记的项目 id")
+        self.assertIn("intent project", msg, "要给能照抄的登记命令")
+
+    def test_unknown_project_in_an_empty_store_asks_to_register_first(self) -> None:
+        """一个项目都没登记时，别拿「已登记的是：」这种空列表糊过去。"""
+        state = intent.load_state(self.root)
+        msg = intent.unknown_project_message(state, "nope")
+        self.assertIn("还没登记过任何项目", msg)
+        self.assertIn("intent project", msg)
+        self.assertNotIn("已登记的是：", msg)
 
     def test_gate_answers_the_ci_question_in_one_command(self) -> None:
         """报漏判不该从「照 action.yml 造一份 JSON」开始。"""
@@ -1339,7 +1507,11 @@ class IntentTests(unittest.TestCase):
         self.assertIn("drop-fixed-pagination", ascii_made)
         self.assertTrue(ascii_made.endswith("-annlee.md"), "署名里不能有空格和大写")
         with tempfile.TemporaryDirectory() as tmp:
-            target = intent.report_target(tmp + os.sep, "移除固定分页")
+            target = intent.report_target(
+                tmp + os.sep,
+                intent.report_name("移除固定分页", "leongaooo"),
+                "testing/break-cases/",
+            )
             self.assertEqual(target.parent, Path(tmp), "给目录就落在目录里")
             self.assertRegex(target.name, pattern)
 
@@ -1418,6 +1590,51 @@ class IntentTests(unittest.TestCase):
         self.assertIn("intent-gate.yml", done.stdout)
         self.assertIn("leongaooo/intent-memory@v", done.stdout)
 
+    def test_printed_workflow_names_the_project_the_gate_will_check(self) -> None:
+        """`check --workflow` 打出来的那份，得带上这个目录实际登记的项目 id。
+
+        action 的 `project` 入参默认是 "default"；模板里不写这一行，凡是项目 id
+        不是 "default" 的仓库，照文档「存下来就能跑」存好，第一次跑就是
+        `Unknown project` 直接红，而人只会以为门禁坏了。
+        """
+        import subprocess
+        import sys
+
+        workspace = Path(self.temporary.name) / "backend"
+        workspace.mkdir()
+        intent.register_project(
+            self.root,
+            argparse.Namespace(
+                id="orders",
+                name="backend-api",
+                intent="订单后端",
+                workspace=[str(workspace)],
+                expected_revision=None,
+            ),
+        )
+        event_id = self.save(feedback(scope="project", project_id="orders"))
+        intent.apply(self.root, event_id, 1)
+        done = subprocess.run(
+            f'"{sys.executable}" -X utf8 "{SKILL_ROOT / "scripts/intent.py"}" '
+            f'--root "{self.root}" check --workflow --cwd "{workspace}"',
+            shell=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("          project: orders", done.stdout, "门禁得查这个仓库自己的项目")
+        self.assertNotIn("project: default", done.stdout, "写 default 就是查错项目")
+        # 同一份东西里 project 只该出现一次，别把 action 的入参写成两行。
+        gate = done.stdout.split("存到 .github/workflows/intent-gate.yml：", 1)[1]
+        self.assertEqual(gate.count("project:"), 1)
+
+    def test_workflow_template_without_a_project_stays_untouched(self) -> None:
+        """拿不到项目 id 时不许瞎编一个：宁可按模板原样，也不写错项目。"""
+        self.assertEqual(intent.workflow_yaml(None), intent.WORKFLOW_TEMPLATE)
+        self.assertEqual(intent.workflow_yaml(""), intent.WORKFLOW_TEMPLATE)
+        self.assertIn("          project: orders", intent.workflow_yaml("orders"))
+
     def test_init_points_at_the_rules_the_repo_already_has(self) -> None:
         plain = Path(self.temporary.name) / "plain"
         plain.mkdir()
@@ -1457,6 +1674,151 @@ class IntentTests(unittest.TestCase):
              "verdict": "不可用：库（没初始化）"}
         )
         self.assertNotIn("intent-memory@v0", blocked, "没通之前先修这一行，别塞下一步")
+
+    def test_check_names_the_drifted_index_and_the_command_that_rebuilds_it(self) -> None:
+        """索引落后是最容易撞的一种库自检失败：说清是索引、给出 intent index，别指去改状态文件。"""
+        index_path = self.root / "data/index.md"
+        index_path.write_text(index_path.read_text(encoding="utf-8") + "旧内容\n", encoding="utf-8")
+        with self.assertRaises(intent.StoreCheckError) as caught:
+            intent.check(self.root)
+        message = str(caught.exception)
+        self.assertIn("data/index.md", message)
+        self.assertIn("intent index", message, "得给出那条真能修好的命令")
+        self.assertNotIn("Index stale", message, "英文原句不该原样漏给人")
+        self.assertIn("intent index", caught.exception.next_step)
+
+        report = intent.integration_report(self.root, str(self.root), dirs=[])
+        store_row = report["rows"][0]
+        self.assertIn("intent index", store_row["next"])
+        self.assertNotIn("data/state.json", store_row["next"], "让用户改状态文件是错的方向")
+        self.assertTrue(report["verdict"].startswith("不可用：库"), report["verdict"])
+
+    def test_check_repair_rebuilds_the_index_instead_of_only_pointing_at_it(self) -> None:
+        index_path = self.root / "data/index.md"
+        index_path.write_text("被手工改过\n", encoding="utf-8")
+        result = intent.check(self.root, repair=True)
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["index_fixed"])
+        self.assertEqual(
+            index_path.read_text(encoding="utf-8"),
+            intent.render_index(intent.load_state(self.root)),
+        )
+        # 再坏一次，走四行表这条路：修过就得在表里说一句，否则用户看不出库刚被改过。
+        index_path.write_text("又改坏了\n", encoding="utf-8")
+        report = intent.integration_report(self.root, str(self.root), dirs=[], repair=True)
+        self.assertIn("修复", [row["step"] for row in report["rows"]])
+        self.assertTrue(report["rows"][0]["ok"], report["rows"][0])
+
+    def test_check_repair_catches_up_a_state_file_left_behind_by_replays(self) -> None:
+        """从旧备份恢复过 state.json 时 revision 会落后于事件历史；--repair 说修就得真能修。"""
+        event_id = self.save(feedback())
+        intent.apply(self.root, event_id, intent.load_state(self.root)["revision"])
+        state_path = self.root / "data/state.json"
+        state = intent.load_state(self.root)
+        behind = state["revision"] - 1
+        ahead = state["revision"]
+        state["revision"] = behind
+        state_path.write_bytes(intent.json_bytes(state))
+
+        with self.assertRaises(intent.StoreCheckError) as caught:
+            intent.check(self.root)
+        message = str(caught.exception)
+        self.assertIn(f"revision 是 {behind}", message)
+        self.assertIn("intent check --repair", message)
+
+        result = intent.check(self.root, repair=True)
+        self.assertTrue(result["ok"])
+        fixed = result["revision_fixed"]
+        self.assertEqual((fixed["from"], fixed["to"]), (behind, ahead))
+        self.assertTrue(Path(fixed["backup"]).exists(), "原地覆盖必须先留一份原文件")
+        self.assertEqual(intent.load_state(self.root)["revision"], ahead)
+
+
+    def test_import_apply_names_the_candidate_file_it_actually_eats(self) -> None:
+        """拿别的 json 去 apply 是最常见的一次误用：说清该喂什么、怎么生成。"""
+        payload = {"rules": [], "note": "导出的判断库，不是候选表"}
+        with self.assertRaises(ValueError) as caught:
+            intent.import_apply(self.root, payload, 0)
+        message = str(caught.exception)
+        self.assertNotIn("needs a candidates list", message, "英文原句不该原样漏给人")
+        self.assertIn("candidates", message)
+        self.assertIn("intent import scan", message, "得给出那条能先跑的命令")
+        self.assertIn("--out", message)
+
+    def test_import_apply_quotes_the_scope_it_cannot_use(self) -> None:
+        payload = {"scope": "workspace", "candidates": []}
+        with self.assertRaises(ValueError) as caught:
+            intent.import_apply(self.root, payload, 0)
+        message = str(caught.exception)
+        self.assertIn("workspace", message, "把写错的那个值原样说出来")
+        self.assertIn("global", message)
+        self.assertIn("project", message)
+        self.assertNotIn("scope must be global or project", message)
+
+    def test_import_scan_says_init_when_there_is_no_store(self) -> None:
+        empty = self.root / "no-store"
+        empty.mkdir()
+        with self.assertRaises(ValueError) as caught:
+            intent.import_scan(empty, [], None)
+        message = str(caught.exception)
+        self.assertNotIn("needs an existing store", message)
+        self.assertIn("intent init", message)
+        self.assertIn("--root", message)
+
+    def test_check_names_the_applied_history_that_is_no_longer_in_inbox(self) -> None:
+        """state 记着已应用的事件、inbox 里却没了：只能从备份恢复，别让人去改 state。"""
+        event_id = self.save(feedback())
+        intent.apply(self.root, event_id, intent.load_state(self.root)["revision"])
+        (self.root / "data/inbox" / f"{event_id}.json").unlink()
+        with self.assertRaises(ValueError) as caught:
+            intent.check(self.root)
+        message = str(caught.exception)
+        self.assertNotIn("Applied event history is missing", message)
+        self.assertIn(event_id, message, "缺哪个事件得点名")
+        self.assertIn("data/inbox", message)
+        self.assertIn("备份", message)
+
+    def test_check_names_the_rule_whose_source_event_is_gone(self) -> None:
+        event_id = self.save(feedback())
+        state = intent.load_state(self.root)
+        intent.apply(self.root, event_id, state["revision"])
+        (self.root / "data/inbox" / f"{event_id}.json").unlink()
+        state = intent.load_state(self.root)
+        # 事件已应用但 inbox 没了：先摘掉 applied_events 里那条，走到「判断还在、来路没了」。
+        state["applied_events"] = [x for x in state["applied_events"] if x != event_id]
+        (self.root / "data/state.json").write_bytes(intent.json_bytes(state))
+        with self.assertRaises(ValueError) as caught:
+            intent.check(self.root)
+        message = str(caught.exception)
+        self.assertNotIn("Rule source event is missing", message)
+        self.assertIn("data/inbox", message)
+        self.assertIn("intent check --repair", message, "丢判断这条路得给出命令")
+
+
+    def test_check_hands_out_authorize_first_when_writes_are_off(self) -> None:
+        """写入关着时，「登记项目」那条命令当场就死。
+
+        首跑第二天最常撞的就是这个：check 递了一条看着能跑的命令，跑下去报的是
+        一句英文「Learning disabled」，也没说他现在该做什么。这一步只该递一条
+        现在能跑的。
+        """
+        self.authorize(False)
+        workspace = Path(self.temporary.name) / "repo"
+        workspace.mkdir()
+        report = intent.integration_report(self.root, str(workspace), dirs=[])
+        row = next(r for r in report["rows"] if r["step"] == "项目")
+        self.assertFalse(row["ok"])
+        self.assertIn("intent authorize", row["next"], "先给人开写入那条")
+        self.assertIn("--quote", row["next"])
+        self.assertIn("写入授权还关着", row["detail"], "得说清为什么不是 project")
+
+    def test_check_hands_the_project_command_once_writes_are_on(self) -> None:
+        workspace = Path(self.temporary.name) / "repo"
+        workspace.mkdir()
+        report = intent.integration_report(self.root, str(workspace), dirs=[])
+        row = next(r for r in report["rows"] if r["step"] == "项目")
+        self.assertIn("intent project", row["next"])
+        self.assertNotIn("intent authorize", row["next"], "授权开着就别啰嗦这一步")
 
 
 if __name__ == "__main__":

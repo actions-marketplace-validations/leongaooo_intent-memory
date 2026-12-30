@@ -53,16 +53,37 @@ def active_rules(state: dict, project_id: str | None) -> tuple[list[dict], list[
     return list(reversed(project)), list(reversed([r for r in ordered if r.get("scope") == "global"]))
 
 
+def boundary_parts(rule: dict) -> list[str]:
+    """条件与例外：这条判断什么时候适用、什么时候不适用。"""
+    parts = []
+    conditions = [c.strip() for c in rule.get("conditions") or [] if c and c.strip()]
+    exceptions = [e.strip() for e in rule.get("exclusions") or [] if e and e.strip()]
+    if conditions:
+        parts.append("条件：" + "；".join(conditions))
+    if exceptions:
+        parts.append("例外：" + "；".join(exceptions))
+    return parts
+
+
 def line_of(rule: dict, max_line: int = 200) -> str:
     text = rule["statement"].strip()
-    exceptions = [
-        e.strip() for e in rule.get("exclusions") or [] if e and e.strip()
-    ]
-    if exceptions and len(text) + len("；".join(exceptions)) < max_line:
-        text += "（例外：" + "；".join(exceptions) + "）"
-    elif len(text) > max_line:
-        text = text[: max_line - 12].rstrip() + "…（用 show 展开）"
-    return "- " + text
+    if len(text) > max_line:
+        return "- " + text[: max_line - 12].rstrip() + "…（用 show 展开）"
+    parts = boundary_parts(rule)
+    if not parts:
+        return "- " + text
+    suffix = "（" + "；".join(parts) + "）"
+    if len(text) + len(suffix) <= max_line:
+        return "- " + text + suffix
+    # 装不下就明说去哪看：条件恰恰是最容易被读漏的那半句，不能悄悄掉。
+    tail = "…用 show 展开）"
+    room = max_line - len(text) - len(tail)
+    head = "（" + "；".join(parts)
+    if room > 8:
+        keep = head[:room].rstrip("；、 ")
+        if len(keep) > 1:
+            return "- " + text + keep + tail
+    return "- " + text + "（条件/例外用 show 展开）"
 
 
 def render(project_id: str | None, revision: int, project: list[dict], globals_: list[dict], budget: int) -> str:

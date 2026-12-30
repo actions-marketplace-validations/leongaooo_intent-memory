@@ -57,15 +57,26 @@ def documented_lines() -> dict[str, list[tuple[str, list[str]]]]:
                 if not token.startswith(("'", '"', "<", ".", "~", "$")) and "=" not in token
             ]
             sub: str | None = None
+            nested: str | None = None
             flags: list[str] = []
             for token in rest:
                 if FLAG.match(token):
                     flags.append(token)
                 elif sub is None and SUB.match(token):
                     sub = token
+                elif (
+                    sub is not None
+                    and nested is None
+                    and flags == []
+                    and SUB.match(token)
+                ):
+                    # 两级子命令（intent import boundary --input）按完整路径取 help，
+                    # 否则会拿父级的 --help 去对子级的参数。
+                    nested = token
             if not sub:
                 continue
-            found.setdefault(sub, []).append((doc, flags))
+            path_name = sub if nested is None else f"{sub} {nested}"
+            found.setdefault(path_name, []).append((doc, flags))
     return found
 
 
@@ -105,7 +116,7 @@ class _HelpCache:
             env["INTENT_HOME"] = cls.home
             env["PYTHONUTF8"] = "1"
             done = subprocess.run(
-                [sys.executable, "-X", "utf8", str(SCRIPT), sub, "--help"],
+                [sys.executable, "-X", "utf8", str(SCRIPT), *sub.split(), "--help"],
                 capture_output=True,
                 text=True,
                 cwd=cls.work,

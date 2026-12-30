@@ -5,6 +5,26 @@
 
 ---
 
+## 2026-12-30 · 把「边界」做成别人能交的东西，参与入口收成一张表
+
+- 调查量出缺的是「什么时候不适用」（7079 条里 3.5%），今天把这个形状做成可提交：`examples/boundaries/` 七字段模板 + 两条真实样本（8 秒超时 / 50 条分页），`evals/test_boundaries_examples.py` 三条断言拒掉空例外与「视情况而定」。空例外比没样本更坏——它教下一个人形状是可选的。
+- 不想开 PR 的人走 [`boundary.yml` 表单](https://github.com/leongaooo/intent-memory/issues/new?template=boundary.yml)；收集 issue 是 [#95](https://github.com/leongaooo/intent-memory/issues/95)。
+- README 中英各两处接上实测：证据段写 7079 条 / 26.2% / 3.5% / 上界 5.2%，参与段指向边界提交。
+- 十几个入口 issue 收成一张置顶表 [#96](https://github.com/leongaooo/intent-memory/issues/96)：按耗时分级，每级写明现在缺什么（macOS/Linux 样本少、0 份文档对照、`review_pr` 失败未修）。
+- 证据页中英各补一节「边界最容易丢在哪」：228 个文件 / 167 个仓库、7079 条里 26.2% 写条件、**3.5% 写例外**，带阈值的 173 条只有 15 条（8.7%）说阈值何时不成立，宽词表上界 5.2%——结论给区间，不给一个词表挑出来的点；指向长文与 `evals/rules_survey/`。
+- `test_boundaries_examples.py` 加第四条：样本七字段必须能落到 `assess` 存的判断上（决策=statement、条件进 conditions、例外进 exclusions、原因进 reason、原话=source.quote），两条样本对着 demo store 实跑核对——不然 README 那句「每条样本都会进测试语料」就只是话。
+- 新命令 `intent import boundary --input 那条.json`：一条提交的边界直接进库，`decision`→结论、`condition`→适用条件、`exclusion`→不适用、`quote`→原话，缺理由或缺例外整条拒绝。空库实跑过一遍：导入后 `intent gate --text "把接口超时调到 30 秒"` 回 `review_existing` 并带出条件与例外。
+- `test_doc_commands` 认两级子命令（`intent import boundary --input` 取的是子命令的 help，不再拿父级的去对），文档里写子命令参数也不会漏测。
+- 测试 265 全绿，llms.txt 同步。
+
+## 2026-12-29 · 规则文件实测：例外只占 3.5%，长文与 Discussion 都发了
+
+- 228 个 `AGENTS.md` / `CLAUDE.md`（167 个 ≥500 星仓库），每个文件钉在自己那次 commit 上，正文走 raw CDN，重跑不吃 API 配额；语料与明细入库 `evals/rules_survey/`。
+- 7079 条规则：条件 26.2%、例外 3.5%、理由 1.9%、阈值 2.4%；句级口径为 19.3% / 2.1% / 1.5% / 1.4%，形状不变。带阈值的 173 条里只有 15 条（8.7%）写了不适用条件。
+- 宽例外词表只多出 115 条，上界 366/7079 = 5.2%，结论被夹在 3.5%–5.2%，不是词表挑出来的。
+- 长文中英双页（`note-rules-that-say-unless.html` / `.en.html`）上线并 200 核过；Discussion #84 同口径发布。
+- `evals/test_rules_survey.py` 五条断言钉住 commit 钉点与 README 每个总数，重跑改了数字会红；测试 252 全绿。
+
 ## 2026-12-28 · 发了第一篇 Discussion：recency 答不了的半句话
 
 - #76「The half-sentence recency cannot carry」：用本轮核过的三条竞品动向（Mem0 v3 只追加、Zep 双时态边失效、Entire Dreaming 每晚盖旧）说明它们答的是「哪条更新/更相关」，再拆开「这条还是真的吗」和「这条在这儿成立吗」是两个问题——例外不是能被更新信息压过的竞争事实，它就是同一条判断的从句。

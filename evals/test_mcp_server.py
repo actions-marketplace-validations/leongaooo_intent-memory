@@ -174,7 +174,9 @@ class McpLearnTest(unittest.TestCase):
         with self.assertRaises(RuntimeError) as caught:
             mcp.run_cli(self.root, ["brief", "--query", "订单", "--project", "not-registered"])
         text = mcp.run_error_text(caught.exception)
-        self.assertEqual(text, "Unknown project; confirm identity before consulting")
+        # 文案改成中文后钉的是意图：点名写错的值、说清这个库没有它，别带异常类名。
+        self.assertIn("「not-registered」不存在", text)
+        self.assertIn("intent project", text)
         self.assertNotIn("RuntimeError", text)
 
     def test_an_unusable_store_still_returns_its_report(self):
@@ -226,9 +228,7 @@ class McpLearnTest(unittest.TestCase):
         )
         result = json.loads(process.stdout)["result"]
         self.assertTrue(result["isError"], "error 载荷不能报成一次成功")
-        self.assertEqual(
-            result["content"][0]["text"], "Unknown project; confirm identity before consulting"
-        )
+        self.assertIn("「not-registered」不存在", result["content"][0]["text"])
 
     def test_tools_list_carries_a_write_tool(self):
         names = [tool["name"] for tool in mcp.TOOLS]
@@ -240,7 +240,9 @@ class McpLearnTest(unittest.TestCase):
     def test_learn_is_refused_until_writes_are_enabled(self):
         with self.assertRaises(RuntimeError) as caught:
             self.learn()
-        self.assertIn("Learning disabled", str(caught.exception))
+        message = str(caught.exception)
+        self.assertIn("intent authorize --source", message, "只报不可用不够，得给出能跑的那条")
+        self.assertIn("写入", message, "中文界面别只丢一句英文就停")
 
     def test_learn_then_brief_finds_the_rule_it_just_wrote(self):
         self.authorize()
@@ -353,7 +355,7 @@ class McpLearnTest(unittest.TestCase):
         self.assertEqual(event["source"]["quote"], quote)
         for event_id in (original_id, middle_id, current_id, withdrawal["event_id"]):
             with self.subTest(event_id=event_id):
-                with self.assertRaisesRegex(RuntimeError, "outside the selected project"):
+                with self.assertRaisesRegex(RuntimeError, "是项目「[a-z]+」下的"):
                     show(event_id, project="unrelated")
 
     def test_withdraw_refuses_unknown_target_and_missing_quote(self):
@@ -373,7 +375,7 @@ class McpLearnTest(unittest.TestCase):
         self.authorize()
         with self.assertRaises(RuntimeError) as caught:
             self.learn(project="nowhere")
-        self.assertIn("Register the project", str(caught.exception))
+        self.assertIn("「nowhere」还没登记", str(caught.exception))
 
 
 if __name__ == "__main__":

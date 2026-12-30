@@ -74,5 +74,15 @@ class RulesSurveyTest(unittest.TestCase):
         self.assertLess(narrow, total)
 
 
+    def test_the_rule_writing_guide_points_at_this_data(self):
+        guide = os.path.join(HERE, os.pardir, "docs", "action.md")
+        with open(guide, encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertIn("note-rules-that-say-unless.html", text)
+        section = text.split("## 边界怎么写", 1)[-1].split("## CI 里踩过的坑", 1)[0]
+        for field in ("条件：", "例外：", "因为："):
+            self.assertIn(field, section)
+
+
 if __name__ == "__main__":
     unittest.main()

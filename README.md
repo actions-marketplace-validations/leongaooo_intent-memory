@@ -297,6 +297,7 @@ The repository ships the harness, not a leaderboard number:
 - `evals/paired_lab.py` — two fresh executors, one on an empty store and one on a synthetic learned store, same task inventory. Differences in task matching are recorded; they are **not** claimed as business value.
 - `evals/independent_lab.py` — tasks revealed round by round, answers sealed, a separate executor handles the held-out work.
 - `evals/simulation_lab.py` — 20 contract checks per seed: multi-round learning, correction, project isolation, budget, crash recovery, concurrent writers, negative controls for the judge, and an equal-length distractor control so a "0 → 5" recall delta cannot be a prompt-length effect.
+- `evals/rules_survey/` — 228 root `AGENTS.md` / `CLAUDE.md` from 167 repositories, each pinned to a commit: of 7,079 rules, 26.2% name the condition they apply in and **3.5% name the case where they stop applying**; 8.7% of the 173 thresholds say when the threshold does not hold. A deliberately wider vocabulary puts the upper bound at 5.2%. [`rows.json`](evals/rules_survey/rows.json) has every count, a test fails the build if the quoted totals drift — written up in [where rules stop holding](https://leongaooo.github.io/intent-memory/note-rules-that-say-unless.en.html).
 
 The lab's own report carries a `claims` block listing what it can and cannot support (`improvement_over_cold: existence_only`, `agent_behavior: false`). Read that before reading the numbers: it is the boundary of the result, not a disclaimer.
 
@@ -313,6 +314,8 @@ The unit tests use no network or model calls.
 Most of the eleven presets come from one person, which covers very few trades. Adding one for your job is a single file and two commands — format and the one sharp edge are in [CONTRIBUTING.md](CONTRIBUTING.md). [#2](https://github.com/leongaooo/intent-memory/issues/2) has a skeleton you can copy; three of them came in from outside: legal as PR #5, QA as PR #8, AI product intern as PR #10, all now cards on the picker, so #4 is where that thread was tracked.
 
 Arguments about the shape belong in [Discussions](https://github.com/leongaooo/intent-memory/discussions) — the first thread is [the third state](https://github.com/leongaooo/intent-memory/discussions/6): a rule stored correctly, looked up correctly, and still wrong.
+
+Same one-file deal for a boundary: [`examples/boundaries/`](examples/boundaries/README.md) takes one rule with its condition, exclusion, reason and the words the person actually said. That shape is what the survey above found missing 96.5% of the time, and every sample becomes test material for `assess`. [#85](https://github.com/leongaooo/intent-memory/issues/95) collects them; there is also an [issue form](https://github.com/leongaooo/intent-memory/issues/new?template=boundary.yml) if you would rather not open a PR.
 
 ## Design commitments
 
