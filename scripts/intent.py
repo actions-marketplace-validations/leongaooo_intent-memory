@@ -3593,13 +3593,20 @@ def main() -> int:
                 result = learn_example(root)
             elif args.input is None and args.statement is not None:
                 result = learn_from_flags(root, args)
-            elif args.input is None or args.expected_revision is None:
+            elif args.input is None:
                 raise ValueError(
-                    "learn needs --input and --expected-revision, or the field "
-                    "flags (--statement --reason --when --except --quote), or --example"
+                    "learn 缺输入：要么 --input <事件.json>，要么直接用字段 "
+                    "--statement/--reason/--when/--except/--quote 写一条，"
+                    "要么先 --example 看一份能过校验的模板。"
                 )
             else:
-                result = learn(root, read_json(args.input), args.expected_revision)
+                # 不传 --expected-revision 就取当前版本号，和 project / asset-save
+                # 一致：并发写才需要显式传。以前这里必填，人手上没有版本号可查，
+                # 第一次写规则就卡在一句英文报错上。
+                expected = args.expected_revision
+                if expected is None:
+                    expected = load_state(root)["revision"]
+                result = learn(root, read_json(args.input), expected)
         elif args.command == "outcome":
             event = read_json(args.input)
             if event.get("kind") != "application" or "assessment" not in event:
