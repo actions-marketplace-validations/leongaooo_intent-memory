@@ -326,15 +326,25 @@ def validate_state(state: dict) -> None:
 
 
 def registered_projects_line(state: dict) -> str:
-    """已登记项目的短名单；空库直说没有。"""
+    """已登记项目的短名单；空库直说没有，没绑工作区的点名说明并按目录找不到。"""
     projects = state.get("projects") or {}
     if not projects:
         return "这个库还没登记过任何项目。"
-    listed = "、".join(
-        f"{pid}（{info.get('name') or pid}）"
-        for pid, info in list(projects.items())[:8]
-    )
-    return f"已登记的是：{listed}"
+    listed = []
+    loose = 0
+    for pid, info in list(projects.items())[:8]:
+        label = f"{pid}（{info.get('name') or pid}）"
+        if not info.get("workspaces"):
+            label += "（没绑工作区，按目录找不到它）"
+            loose += 1
+        listed.append(label)
+    line = f"已登记的是：{'、'.join(listed)}"
+    if loose:
+        line += (
+            "\n  补目录：`intent project --id <项目> --name <名字> "
+            "--intent <这个项目要做什么> --workspace <目录>`"
+        )
+    return line
 
 
 def rule_ids_line(state: dict, statuses: set, limit: int = 5) -> str:

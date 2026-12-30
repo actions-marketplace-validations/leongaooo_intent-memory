@@ -1374,6 +1374,23 @@ class IntentTests(unittest.TestCase):
         self.assertIn("intent project", msg)
         self.assertNotIn("已登记的是：", msg)
 
+    def test_a_project_without_workspace_is_flagged_in_the_list(self) -> None:
+        """老库里注册过但没绑工作区的项目，按目录找不到它，名单里要点明。"""
+        line = intent.registered_projects_line(
+            {"projects": {"demo": {"name": "演示项目", "workspaces": []}}}
+        )
+        self.assertIn("demo（演示项目）", line)
+        self.assertIn("没绑工作区，按目录找不到它", line)
+        self.assertIn("--workspace <目录>", line, "要给出补目录的命令")
+        self.assertNotIn("）：", line, "别在空列表后面留个空括号")
+
+    def test_a_project_bound_to_a_workspace_stays_plain(self) -> None:
+        """绑好目录的项目就照旧列名，别加多余注解和补目录提示。"""
+        line = intent.registered_projects_line(
+            {"projects": {"demo": {"name": "演示项目", "workspaces": ["D:/repo"]}}}
+        )
+        self.assertEqual(line, "已登记的是：demo（演示项目）")
+
     def test_gate_answers_the_ci_question_in_one_command(self) -> None:
         """报漏判不该从「照 action.yml 造一份 JSON」开始。"""
         root = SKILL_ROOT / "scripts" / "demo-store"
