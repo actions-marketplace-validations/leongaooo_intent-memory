@@ -1287,6 +1287,25 @@ class IntentTests(unittest.TestCase):
             state["projects"]["my-repo"]["workspaces"], [str(workspace)]
         )
 
+    def test_project_without_workspace_binds_the_directory_it_ran_in(self) -> None:
+        """站在仓库里跑 project 没给 --workspace：绑当前目录，别建一个死的项目。"""
+        here = Path(self.temporary.name) / "repo"
+        here.mkdir()
+        with patch.object(intent.os, "getcwd", return_value=str(here)):
+            result = intent.register_project(
+                self.root,
+                argparse.Namespace(
+                    id="demo",
+                    name="demo",
+                    intent="合成项目目标",
+                    workspace=None,
+                    expected_revision=0,
+                ),
+            )
+        self.assertEqual(result["workspaces"], [str(here)], result)
+        state = intent.load_state(self.root)
+        self.assertEqual(state["projects"]["demo"]["workspaces"], [str(here)])
+
     def test_chinese_project_name_borrows_the_repo_directory_as_id(self) -> None:
         """中文名的仓库：id 借目录名，不能静悄悄建成占位的 this-repo。"""
         workspace = Path(self.temporary.name) / "w2"

@@ -1765,6 +1765,12 @@ def register_project(root: Path, args: argparse.Namespace) -> dict:
     require_id(project_id, "project ID")
     require_text(args.name, "project name")
     require_text(args.intent, "project intent")
+    # 站在仓库里登记却没给 --workspace（None）：直接绑当前目录。否则建成一个不绑任何
+    # 目录的项目，之后在这仓库里 learn / brief 还是认不出它，等于白登记一次。
+    # 显式给空列表 [] 是"刻意不绑"，照旧不绑。
+    workspaces = (
+        [str(Path(os.getcwd()))] if args.workspace is None else list(args.workspace)
+    )
     with write_lock(root):
         authorize(root)
         state = load_state(root)
@@ -1776,12 +1782,16 @@ def register_project(root: Path, args: argparse.Namespace) -> dict:
         state["projects"][project_id] = {
             "name": args.name,
             "intent": args.intent,
-            "workspaces": args.workspace,
+            "workspaces": workspaces,
             "updated_at": timestamp(),
         }
         state["revision"] += 1
         commit_state(root, state)
-        return {"revision": state["revision"], "project_id": project_id}
+        return {
+            "revision": state["revision"],
+            "project_id": project_id,
+            "workspaces": workspaces,
+        }
 
 
 def event_content(event: dict) -> dict:
