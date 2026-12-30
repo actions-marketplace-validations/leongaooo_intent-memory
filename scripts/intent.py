@@ -1189,6 +1189,24 @@ def safe_path(root: Path, path: Path) -> Path:
     return path
 
 
+def lock_holder(lock: Path) -> str:
+    """锁文件里写了谁在占着：报错时把它念出来，人才能判断是等还是删。"""
+    try:
+        lines = lock.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    fields = {}
+    for line in lines:
+        if "=" in line:
+            key, value = line.split("=", 1)
+            fields[key.strip()] = value.strip()
+    parts = [
+        f"pid {fields['pid']}" if fields.get("pid") else "",
+        f"从 {fields['time']} 起" if fields.get("time") else "",
+    ]
+    return "，".join(part for part in parts if part)
+
+
 @contextmanager
 def write_lock(root: Path):
     """快速失败的本机写锁；崩溃锁不自动删除，以免误破坏活动写入。"""
@@ -1198,8 +1216,15 @@ def write_lock(root: Path):
     try:
         descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError as error:
+        holder = lock_holder(lock)
         raise ValueError(
-            "Data is locked; check the writer before removing a stale lock"
+            "这个库正被另一个写入者改"
+            + (f"（{holder}）" if holder else "（锁文件是空的，多半是上次写到一半崩了）")
+            + "：\n"
+            "  多数情况等它写完就好——它退出时锁自己会消失，不用手动清。\n"
+            "  确认它已经崩了（上面那个 pid 早就不在、时间也过去很久），"
+            "再删锁重跑：删掉 data/.write.lock"
+            "（Windows: Remove-Item data\\.write.lock）"
         ) from error
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
@@ -2608,14 +2633,23 @@ def backup_state_file(root: Path) -> Path:
 
 
 def repair_rules(root: Path, replayed: list[dict]) -> dict:
-    """按重放结果替换规则，替换前把原文件留一份。"""
-    backup = backup_state_file(root)
-    state = load_state(root)
-    removed = sorted({rule["id"] for rule in state["rules"]} - {rule["id"] for rule in replayed})
-    restored = sorted({rule["id"] for rule in replayed} - {rule["id"] for rule in state["rules"]})
-    state["rules"] = deepcopy(replayed)
-    commit_state(root, state)
-    save_index(root, state)
+    """按重放结果替换规则，替换前把原文件留一份。
+
+    读状态、写状态必须在同一把写锁里：两边各自「先读再整份写回」的写法，
+    后写的那个会把并发登记成功的项目一起覆盖掉（#99 实测）。
+    """
+    with write_lock(root):
+        backup = backup_state_file(root)
+        state = load_state(root)
+        removed = sorted(
+            {rule["id"] for rule in state["rules"]} - {rule["id"] for rule in replayed}
+        )
+        restored = sorted(
+            {rule["id"] for rule in replayed} - {rule["id"] for rule in state["rules"]}
+        )
+        state["rules"] = deepcopy(replayed)
+        commit_state(root, state)
+        save_index(root, state)
     return {
         "backup": str(backup),
         "rules": len(replayed),
@@ -2629,13 +2663,26 @@ def recover_revision(root: Path, revision: int) -> dict:
 
     没有这一步时 `check` 只会让人去 `--repair`，而 `--repair` 原来只管规则、不管版本号，
     照着抄的人会原地打转——实测撞到过。
+
+    读状态与写回同一把锁（#99）：`check` 开头读的那份状态可能已经过时，
+    照着它整份写回会覆盖掉这段时间里别人登记成功的项目。
     """
-    backup = backup_state_file(root)
-    state = load_state(root)
-    before = state["revision"]
-    state["revision"] = revision
-    commit_state(root, state)
-    save_index(root, state)
+    with write_lock(root):
+        backup = backup_state_file(root)
+        state = load_state(root)
+        before = state["revision"]
+        if before >= revision:
+            # 等锁的这段时间里别的写入者已经把版本号补上了：不往回写，也不留空备份。
+            backup.unlink()
+            return {
+                "backup": "",
+                "from": before,
+                "to": before,
+                "note": "拿锁时另一个写入者已经把版本号补到前面了，这次没有改动库",
+            }
+        state["revision"] = revision
+        commit_state(root, state)
+        save_index(root, state)
     return {"backup": str(backup), "from": before, "to": revision}
 
 
@@ -2721,7 +2768,9 @@ def check(root: Path, repair: bool = False) -> dict:
                 "  索引只在改过没提交时才会这样，git diff data/index.md 能看出差在哪",
                 "intent index（重建检索索引）",
             )
-        save_index(root, state)
+        with write_lock(root):
+            state = load_state(root)
+            save_index(root, state)
         index_fixed = True
     # Compare local CLI and MCP paths without sending the user's home path to the model.
     normalized_root = os.path.normcase(str(root.resolve()))
