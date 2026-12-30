@@ -1300,6 +1300,56 @@ def import_scan(
     return result
 
 
+def import_boundary(
+    root: Path,
+    sample: dict,
+    expected_revision: int | None = None,
+    project: str | None = None,
+) -> dict:
+    """把一条边界样本（examples/boundaries 的七字段）直接写进库。
+
+    样本本来就是「结论 + 条件 + 例外 + 原因 + 原话」，正好是 learn 要的东西；
+    所以这里不猜也不补，缺哪项就报哪项——空例外比没样本更坏。
+    """
+    for key in ("decision", "condition", "exclusion", "reason"):
+        require_text(sample.get(key), key)
+    state = load_state(root)
+    project_id = resolve_project(state, project, None)
+    scope = "project" if project_id else "global"
+    revision = state["revision"] if expected_revision is None else expected_revision
+    statement = sample["decision"]
+    event = {
+        "kind": "project-decision" if scope == "project" else "preference",
+        "operation": "upsert",
+        "scope": scope,
+        "statement": statement,
+        "reason": sample["reason"],
+        "conditions": [sample["condition"]],
+        "exclusions": [sample["exclusion"]],
+        "source": {
+            "type": "explicit_user",
+            "reference": f"import:boundary:{sample.get('source') or 'unknown'}",
+            "quote": sample.get("quote") or statement,
+        },
+        "status": "active",
+    }
+    if scope == "project":
+        event["project_id"] = project_id
+    outcome = learn(root, event, revision)
+    return {
+        "revision": outcome["revision"],
+        "event_id": outcome["event_id"],
+        "statement": statement,
+        "already_applied": outcome["already_applied"],
+        "scope": scope,
+        "project_id": project_id,
+        "next": (
+            "这条已经能影响判断了。一句话验证：intent gate --text \"<要做的决定>\"，"
+            "命中里会带着它的条件与例外。"
+        ),
+    }
+
+
 def import_apply(root: Path, payload: dict, expected_revision: int) -> dict:
     """把已确认的候选逐条走 learn；缺理由或缺例外就整批拒绝，不猜、不代填。"""
     if not isinstance(payload.get("candidates"), list):
@@ -2689,6 +2739,14 @@ def main() -> int:
     )
     import_apply_parser.add_argument("--input", type=Path, required=True)
     import_apply_parser.add_argument("--expected-revision", type=int, required=True)
+    import_boundary_parser = import_commands.add_parser(
+        "boundary",
+        help="把一条边界样本（examples/boundaries 的七字段）直接写进判断库",
+        description="把一条边界样本（examples/boundaries 的七字段）直接写进判断库",
+    )
+    import_boundary_parser.add_argument("--input", type=Path, required=True)
+    import_boundary_parser.add_argument("--project")
+    import_boundary_parser.add_argument("--expected-revision", type=int)
     project = add_command("project", "登记项目与工作区；登记过，hook 与 check 才认得出这个目录")
     project.add_argument("--id", help="默认按 --name 折成小写连字符")
     project.add_argument("--name", required=True)
@@ -2771,6 +2829,13 @@ def main() -> int:
         elif args.command == "import":
             if args.import_command == "scan":
                 result = import_scan(root, args.sources, args.project, args.out)
+            elif args.import_command == "boundary":
+                result = import_boundary(
+                    root,
+                    read_json(args.input),
+                    args.expected_revision,
+                    args.project,
+                )
             else:
                 result = import_apply(
                     root, read_json(args.input), args.expected_revision

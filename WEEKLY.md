@@ -13,7 +13,9 @@
 - 十几个入口 issue 收成一张置顶表 [#96](https://github.com/leongaooo/intent-memory/issues/96)：按耗时分级，每级写明现在缺什么（macOS/Linux 样本少、0 份文档对照、`review_pr` 失败未修）。
 - 证据页中英各补一节「边界最容易丢在哪」：228 个文件 / 167 个仓库、7079 条里 26.2% 写条件、**3.5% 写例外**，带阈值的 173 条只有 15 条（8.7%）说阈值何时不成立，宽词表上界 5.2%——结论给区间，不给一个词表挑出来的点；指向长文与 `evals/rules_survey/`。
 - `test_boundaries_examples.py` 加第四条：样本七字段必须能落到 `assess` 存的判断上（决策=statement、条件进 conditions、例外进 exclusions、原因进 reason、原话=source.quote），两条样本对着 demo store 实跑核对——不然 README 那句「每条样本都会进测试语料」就只是话。
-- 测试 263 全绿，llms.txt 同步。
+- 新命令 `intent import boundary --input 那条.json`：一条提交的边界直接进库，`decision`→结论、`condition`→适用条件、`exclusion`→不适用、`quote`→原话，缺理由或缺例外整条拒绝。空库实跑过一遍：导入后 `intent gate --text "把接口超时调到 30 秒"` 回 `review_existing` 并带出条件与例外。
+- `test_doc_commands` 认两级子命令（`intent import boundary --input` 取的是子命令的 help，不再拿父级的去对），文档里写子命令参数也不会漏测。
+- 测试 265 全绿，llms.txt 同步。
 
 ## 2026-12-29 · 规则文件实测：例外只占 3.5%，长文与 Discussion 都发了
 

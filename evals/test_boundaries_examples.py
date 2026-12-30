@@ -71,5 +71,53 @@ class BoundarySampleTest(unittest.TestCase):
             self.assertEqual(sample["quote"], rule["source"]["quote"], name)
 
 
+class BoundaryImportTest(unittest.TestCase):
+    """A submitted sample must be one command away from changing a decision."""
+
+    def setUp(self) -> None:
+        import importlib.util
+        import tempfile
+        from pathlib import Path
+
+        self.path = Path(os.path.dirname(HERE))
+        spec = importlib.util.spec_from_file_location(
+            "intent", os.path.join(self.path, "scripts", "intent.py")
+        )
+        self.intent = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.intent)
+        runs = os.path.join(HERE, "runs")
+        os.makedirs(runs, exist_ok=True)
+        self.temporary = tempfile.TemporaryDirectory(prefix="boundary-import-", dir=runs)
+        self.root = Path(self.temporary.name)
+        self.intent.initialize(self.root)
+        with open(self.root / "data/authorization.json", "wb") as handle:
+            handle.write(json.dumps({"enabled": True, "source": "test", "quote": "按这个来"},
+                                    ensure_ascii=False).encode("utf-8"))
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def test_a_sample_lands_in_the_store_with_its_exclusion(self):
+        for name in samples():
+            with open(os.path.join(SAMPLES, name), encoding="utf-8") as handle:
+                sample = json.load(handle)
+            outcome = self.intent.import_boundary(self.root, sample)
+            self.assertEqual(outcome["statement"], sample["decision"], name)
+            rules = self.intent.load_state(self.root)["rules"]
+            stored = {rule["statement"]: rule for rule in rules}[sample["decision"]]
+            self.assertEqual(stored["exclusions"], [sample["exclusion"]], name)
+            self.assertEqual(stored["conditions"], [sample["condition"]], name)
+            self.assertEqual(stored["source"]["quote"], sample["quote"], name)
+            self.assertIn(sample["source"], stored["source"]["reference"], name)
+            self.assertIn("intent gate --text", outcome["next"], name)
+
+    def test_a_sample_without_an_exclusion_is_refused(self):
+        with open(os.path.join(SAMPLES, "timeout-8s-offline-batch.json"), encoding="utf-8") as handle:
+            sample = json.load(handle)
+        sample["exclusion"] = "   "
+        with self.assertRaises(ValueError):
+            self.intent.import_boundary(self.root, sample)
+
+
 if __name__ == "__main__":
     unittest.main()
