@@ -131,5 +131,167 @@ class ErrorWordingTest(unittest.TestCase):
                 self.assertNotIn("Not a directory", message)
 
 
+class InputFileWordingTest(unittest.TestCase):
+    """`--input` 指向的是人手写的文件，读不动时得说清哪个文件、哪一行、怎么办。
+
+    0.7.36 真跑出来的：`intent learn --input first-rule.json` 里少个引号，回的是
+    `{"error": "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"}`
+    ——不说哪个文件，也不说怎么办。空文件回 `Expecting value: line 1 column 1 (char 0)`，
+    路径不存在回 `[Errno 2] No such file or directory`。`intent learn` 自己就会让人去写
+    这份 `first-rule.json`，所以这三句都踩在第一次用的路上。
+    """
+
+    def setUp(self) -> None:
+        self.home = Path(tempfile.mkdtemp())
+        self.work = Path(tempfile.mkdtemp())
+
+    def error(self, args: list[str]) -> str:
+        done = run(args, self.home, self.work)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        return json.loads(error_text(done))["error"]
+
+    def write(self, name: str, text: str) -> Path:
+        path = self.work / name
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def assert_speaks(self, message: str, path: Path, *phrases: str) -> None:
+        self.assertIn(path.name, message, message)
+        for phrase in phrases:
+            self.assertIn(phrase, message, message)
+        for english in ("Expecting", "char ", "Errno", "Expected JSON object"):
+            self.assertNotIn(english, message, message)
+
+    def test_malformed_json_names_the_file_and_the_line(self) -> None:
+        path = self.write("first-rule.json", '{bad json')
+        message = self.error(
+            ["learn", "--input", str(path), "--expected-revision", "1"]
+        )
+        self.assert_speaks(message, path, "不是合法 JSON", "第 1 行")
+
+    def test_empty_file_says_empty_instead_of_char_zero(self) -> None:
+        path = self.write("first-rule.json", "")
+        message = self.error(
+            ["learn", "--input", str(path), "--expected-revision", "1"]
+        )
+        self.assert_speaks(message, path, "是空的")
+
+    def test_array_pointing_json_says_it_wants_an_object(self) -> None:
+        path = self.write("first-rule.json", '[1, 2]')
+        message = self.error(
+            ["learn", "--input", str(path), "--expected-revision", "1"]
+        )
+        self.assert_speaks(message, path, "JSON 对象", "数组")
+
+    def test_missing_file_says_the_path_is_wrong(self) -> None:
+        path = self.work / "no-such-rule.json"
+        message = self.error(
+            ["learn", "--input", str(path), "--expected-revision", "1"]
+        )
+        self.assert_speaks(message, path, "找不到这个文件")
+
+    def test_non_utf8_file_says_it_is_an_encoding_problem(self) -> None:
+        path = self.work / "gbk.json"
+        path.write_bytes(b'\xff\xfe{"a": 1}')
+        message = self.error(
+            ["learn", "--input", str(path), "--expected-revision", "1"]
+        )
+        self.assert_speaks(message, path, "UTF-8")
+
+    def test_asset_save_gets_the_same_wording(self) -> None:
+        """资产这条路读的是同一份文件，不该退回去说英文。"""
+        path = self.write("asset.json", '{"id": "x", }')
+        message = self.error(
+            ["asset-save", "--input", str(path), "--expected-revision", "0"]
+        )
+        self.assert_speaks(message, path, "不是合法 JSON")
+
+    def test_corrupt_asset_catalog_names_the_file_it_cannot_read(self) -> None:
+        """`data/capabilities.json` 坏了：说清是哪个文件，并且别建议删掉它。"""
+        done = run(["init"], self.home, self.work)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        catalog = self.home / "data" / "capabilities.json"
+        catalog.parent.mkdir(parents=True, exist_ok=True)
+        catalog.write_text("xx", encoding="utf-8")
+        message = self.error(["assets"])
+        self.assertIn("capabilities.json", message, message)
+        self.assertIn("备份", message, message)
+        for english in ("Expecting", "char ", "Errno"):
+            self.assertNotIn(english, message, message)
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+ASSET_SHAPE = {
+    "id": "example-module",
+    "kind": "module",
+    "scope": "project",
+    "project_id": "example-product",
+    "status": "candidate",
+    "statement": "合成示例：复用日期显示模块",
+    "conditions": ["当前日期接口与调用约定已核对"],
+    "exclusions": ["接口变化时停止采用"],
+    "keywords": ["日期", "date_api"],
+    "source": {"reference": "synthetic-example", "quote": "合成示例"},
+    "evidence": [],
+    "authoritative_ref": "synthetic-project/tools/date_api.py",
+    "details": {"reuse_points": ["统一分钟精度"], "interface": "minute(value) -> str"},
+}
+
+
+class AssetRevisionWordingTest(unittest.TestCase):
+    """照模板存资产是第一次用的人最常走的一步：别先要一个数，撞了也别回英文。"""
+
+    def setUp(self) -> None:
+        self.home = Path(tempfile.mkdtemp())
+        self.work = Path(tempfile.mkdtemp())
+        run(["init"], self.home, self.work)
+        run(["authorize", "--source", "土办法", "--quote", "先记下来"], self.home, self.work)
+        done = run(
+            [
+                "project",
+                "--name", "ex",
+                "--id", "example-product",
+                "--intent", "示例",
+                "--workspace", str(self.work),
+            ],
+            self.home,
+            self.work,
+        )
+        self.assertEqual(done.returncode, 0, error_text(done))
+
+    def write_asset(self, name: str, **changes) -> Path:
+        payload = dict(ASSET_SHAPE, **changes)
+        path = self.work / name
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    def test_asset_save_without_revision_takes_the_current_one(self) -> None:
+        first = run(["asset-save", "--input", str(self.write_asset("a.json"))], self.home, self.work)
+        self.assertEqual(first.returncode, 0, error_text(first))
+        self.assertEqual(json.loads(first.stdout)["asset_revision"], 1)
+        # 第二次仍然不用查数：会覆盖同一 id 的历史，rev 继续往前走。
+        second = run(
+            ["asset-save", "--input", str(self.write_asset("b.json", statement="合成示例：改一句") )],
+            self.home,
+            self.work,
+        )
+        self.assertEqual(second.returncode, 0, error_text(second))
+        self.assertEqual(json.loads(second.stdout)["asset_revision"], 2)
+
+    def test_stale_revision_names_both_numbers_and_the_next_step(self) -> None:
+        run(["asset-save", "--input", str(self.write_asset("a.json"))], self.home, self.work)
+        done = run(
+            ["asset-save", "--input", str(self.write_asset("b.json")), "--expected-revision", "0"],
+            self.home,
+            self.work,
+        )
+        self.assertEqual(done.returncode, 1)
+        text = error_text(done)
+        self.assertIn("资产库", text)
+        self.assertIn("rev 1", text)
+        self.assertNotIn("Capability revision conflict", text)
+        self.assertIn("intent assets", text)
+        self.assertIn("--expected-revision", text)
