@@ -5,6 +5,14 @@
 
 ---
 
+## 2026-12-30 · 把「边界」做成别人能交的东西，参与入口收成一张表
+
+- 调查量出缺的是「什么时候不适用」（7079 条里 3.5%），今天把这个形状做成可提交：`examples/boundaries/` 七字段模板 + 两条真实样本（8 秒超时 / 50 条分页），`evals/test_boundaries_examples.py` 三条断言拒掉空例外与「视情况而定」。空例外比没样本更坏——它教下一个人形状是可选的。
+- 不想开 PR 的人走 [`boundary.yml` 表单](https://github.com/leongaooo/intent-memory/issues/new?template=boundary.yml)；收集 issue 是 [#95](https://github.com/leongaooo/intent-memory/issues/95)。
+- README 中英各两处接上实测：证据段写 7079 条 / 26.2% / 3.5% / 上界 5.2%，参与段指向边界提交。
+- 十几个入口 issue 收成一张置顶表 [#96](https://github.com/leongaooo/intent-memory/issues/96)：按耗时分级，每级写明现在缺什么（macOS/Linux 样本少、0 份文档对照、`review_pr` 失败未修）。
+- 测试 255 全绿，llms.txt 同步。
+
 ## 2026-12-29 · 规则文件实测：例外只占 3.5%，长文与 Discussion 都发了
 
 - 228 个 `AGENTS.md` / `CLAUDE.md`（167 个 ≥500 星仓库），每个文件钉在自己那次 commit 上，正文走 raw CDN，重跑不吃 API 配额；语料与明细入库 `evals/rules_survey/`。
