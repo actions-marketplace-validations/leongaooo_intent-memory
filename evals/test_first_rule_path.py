@@ -106,6 +106,26 @@ class FirstRulePathTest(unittest.TestCase):
         self.assertEqual(after.returncode, 0, after.stdout)
         self.assertIn("可用", after.stdout)
 
+    def test_learn_without_revision_uses_the_current_one(self) -> None:
+        """第一次写规则手上没有版本号：不给 --expected-revision 就按当前版本写。"""
+        helper = {"INTENT_HOME": str(self.home), "PYTHONUTF8": "1"}
+        example = subprocess.run(
+            [sys.executable, "-X", "utf8", str(SCRIPT), "learn", "--example"],
+            capture_output=True,
+            text=True,
+            cwd=str(self.work),
+            env={**os.environ, **helper},
+        )
+        self.assertEqual(example.returncode, 0, example.stderr)
+        target = self.work / "first-rule.json"
+        target.write_text(example.stdout, encoding="utf-8")
+        revision = json.loads(run(["check"], self.home, self.work).stdout)["revision"]
+        learned = run(["learn", "--input", str(target)], self.home, self.work)
+        self.assertEqual(learned.returncode, 0, learned.stderr)
+        self.assertEqual(
+            json.loads(learned.stdout)["revision"], revision + 1, learned.stdout
+        )
+
     def test_learn_without_input_still_explains_itself(self) -> None:
         done = run(["learn"], self.home, self.work)
         self.assertEqual(done.returncode, 1)
