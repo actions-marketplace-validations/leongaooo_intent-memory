@@ -1614,6 +1614,37 @@ def import_scan(
     return result
 
 
+BOUNDARY_TEXT_FIELDS = (
+    ("decision", "结论", "要写下你定下来的那句话"),
+    ("condition", "适用条件", "要写这条结论在什么前提下成立"),
+    ("exclusion", "例外", "要写清什么情况下不该套用这条结论"),
+    ("reason", "理由", "要写为什么这么定"),
+)
+
+
+def require_boundary_fields(sample: dict) -> None:
+    """边界样本缺项时，点名缺哪一项、中文叫什么、怎么补。
+
+    这里不走通用 require_text：那只会回 `Missing non-empty text: exclusion`，
+    拒了却没说缺什么、中文叫什么；而这条命令的卖点正是「缺哪项就报哪项，不代填」。
+    """
+    missing = [
+        (key, label, what)
+        for key, label, what in BOUNDARY_TEXT_FIELDS
+        if not isinstance(sample.get(key), str) or not sample.get(key, "").strip()
+    ]
+    if not missing:
+        return
+    names = "、".join(f"「{label}」（{key}）" for key, label, _ in missing)
+    asks = "；".join(f"「{label}」{what}" for _, label, what in missing)
+    raise ValueError(
+        f"这条边界样本缺{names}：{asks}。"
+        "边界样本是「结论 + 适用条件 + 例外 + 理由 + 原话」，缺哪项就报哪项，不代填——"
+        "空例外比没样本更坏。补上再跑一次：intent import boundary --input <文件>；"
+        "七字段说明见 examples/boundaries/README.md。"
+    )
+
+
 def import_boundary(
     root: Path,
     sample: dict,
@@ -1625,8 +1656,7 @@ def import_boundary(
     样本本来就是「结论 + 条件 + 例外 + 原因 + 原话」，正好是 learn 要的东西；
     所以这里不猜也不补，缺哪项就报哪项——空例外比没样本更坏。
     """
-    for key in ("decision", "condition", "exclusion", "reason"):
-        require_text(sample.get(key), key)
+    require_boundary_fields(sample)
     state = load_state(root)
     project_id = resolve_project(state, project, None)
     scope = "project" if project_id else "global"
