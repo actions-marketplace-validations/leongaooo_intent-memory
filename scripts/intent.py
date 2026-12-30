@@ -343,6 +343,11 @@ STOPWORDS = frozenset(
     still fine also just only same back up down off out away""".split()
 )
 
+# 只靠一个专指词、整句相似度低于这个数时，标成 weak_match：红照旧，但输出要说清
+# "依据只有一个词"。这个数是量出来的不是拍的：真红的单锚例句相似度多在 0.13 以上，
+# 误红那句是 0.033（`method 页`），中间要留够距离，别让噪声骑在线上。
+WEAK_ANCHOR_SIM = 0.08
+
 
 def stem(word: str) -> str:
     """英文只做去复数：requests / request 视为同一个词，不猜时态与复合词。"""
@@ -873,12 +878,17 @@ def assess_feedback(
         # 这种同主题不同结论，曾经在相似度 0.03 上被单独开红，那是误红不是发现。
         if strong < 1 and not (soft >= 2 and scores["similarity"] >= 0.12):
             continue
+        # 只靠一个词、整句又几乎不像时，这条红是"值得人看一眼"而不是"一定冲突"。
+        # 判它红仍然是对的（漏判是静默的，误红是可见的），但输出要说清依据只有
+        # 一个词，人才知道两秒内怎么判、怎么把它消掉。
+        weak = len(hits) <= 1 and scores["similarity"] < WEAK_ANCHOR_SIM
         candidates.append(
             {
                 "similarity": round(scores["similarity"], 3),
                 "query_coverage": round(scores["coverage"], 3),
                 "matched_in": "anchors",
                 "anchors": hits,
+                "weak_match": weak,
                 **rule_card(rule),
             }
         )
@@ -2132,6 +2142,7 @@ def gate(
                 "conditions": row.get("conditions") or [],
                 "exclusions": row.get("exclusions") or [],
                 "anchors": row.get("anchors") or [],
+                "weak_match": bool(row.get("weak_match")),
             }
             for row in result["candidates"]
         ],
@@ -2144,6 +2155,7 @@ def gate(
                 "conditions": top.get("conditions") or [],
                 "exclusions": top.get("exclusions") or [],
                 "anchors": top.get("anchors") or [],
+                "weak_match": bool(top.get("weak_match")),
             }
             if top
             else None
@@ -2178,6 +2190,16 @@ def format_gate(result: dict) -> str:
         lines.append(
             f"结论   会红：review_existing，撞上「{top['statement']}」（相似度 {top['similarity']}{suffix}）"
         )
+        if top.get("weak_match"):
+            # 红照旧给（漏判是静默的，误红是可见的），但依据只有一个词时要说清，
+            # 不然第一个真人会以为这工具在乱挡，直接卸载。
+            lines.append(
+                f"依据   只靠一个词「{shared[0] if shared else '?'}」，整句相似度 {top['similarity']}："
+                "这可能是一条误红"
+            )
+            lines.append(
+                "       确认和这次改动无关，就给它记一条 exception（intent learn），下次不再红"
+            )
     else:
         lines.append("结论   不会红：record_new_evidence，库里没有相近判断")
         lines.append(
