@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import errno
 from contextlib import contextmanager, redirect_stdout
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -120,10 +121,51 @@ def timestamp() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def json_error_reason(msg: str) -> str:
+    """Python 的 JSON 解析说法是英文的，翻成能照着改的说法。"""
+    table = (
+        ("Expecting value", "这里缺一个值"),
+        ("Expecting property name enclosed in double quotes", "这里该写字段名，要用英文双引号"),
+        ("Expecting ',' delimiter", "这里少了一个逗号"),
+        ("Expecting ':' delimiter", "字段名后面少了冒号"),
+        ("Extra data", "大括号闭合后还有多余内容"),
+        ("Unterminated string", "引号没有闭上"),
+        ("Invalid control character", "字符串里有不能直接出现的控制字符"),
+        ("Invalid \\escape", "反斜杠转义写错了"),
+    )
+    for prefix, chinese in table:
+        if msg.startswith(prefix):
+            return chinese
+    return msg
+
+
 def read_json(path: Path) -> dict:
-    value = json.loads(path.read_text(encoding="utf-8-sig"))
+    """读一个 JSON 文件；文件不在、不是 JSON、顶层不是对象，都说清下一步做什么。
+
+    这几个原来直接把 Python 的说法丢出去：`[Errno 2] No such file or directory:
+    '/nope/e.json'`、`Expecting value: line 1 column 1 (char 0)`、
+    `Expected JSON object: …`。人都看不懂，更不知道该补哪个 flag。
+    """
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        raise ValueError(
+            f"找不到这个文件：{path}\n"
+            "  确认路径写对了；库还没建的话，先跑一次 intent init。"
+        )
+    except IsADirectoryError:
+        raise ValueError(f"这是个目录，不是 JSON 文件：{path}\n  给一个文件，比如 events/<事件 id>.json")
+    except PermissionError:
+        raise ValueError(f"没有读权限：{path}\n  换一个能读的文件，或先把权限改过来。")
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise ValueError(
+            f"这个文件不是合法 JSON：{path}（第 {error.lineno} 行第 {error.colno} 列：{json_error_reason(error.msg)}）\n"
+            "  常见原因：多写了一个逗号、引号用了中文引号、或者文件其实是空的。"
+        )
     if not isinstance(value, dict):
-        raise ValueError(f"Expected JSON object: {path}")
+        raise ValueError(f"这个 JSON 的顶层不是对象：{path}\n  要用一对大括号把字段包起来。")
     return value
 
 
@@ -283,6 +325,31 @@ def validate_state(state: dict) -> None:
         require_id(event_id, "applied event ID")
 
 
+def registered_projects_line(state: dict) -> str:
+    """已登记项目的短名单；空库直说没有。"""
+    projects = state.get("projects") or {}
+    if not projects:
+        return "这个库还没登记过任何项目。"
+    listed = "、".join(
+        f"{pid}（{info.get('name') or pid}）"
+        for pid, info in list(projects.items())[:8]
+    )
+    return f"已登记的是：{listed}"
+
+
+def rule_ids_line(state: dict, statuses: set, limit: int = 5) -> str:
+    """把这几种状态的判断 id 摆出来，好照着改。"""
+    ids = [
+        rule["id"] for rule in state.get("rules", []) if rule["status"] in statuses
+    ]
+    if not ids:
+        return "（库里现在没有这几种状态的判断）"
+    shown = "、".join(ids[:limit])
+    if len(ids) > limit:
+        shown += f" 等 {len(ids)} 条"
+    return f"有这些：{shown}"
+
+
 def plan_event(state: dict, event: dict) -> dict:
     """纯函数：规划一次提交，旧规则替代和新规则生效位于同一状态中。"""
     validate_state(state)
@@ -293,19 +360,47 @@ def plan_event(state: dict, event: dict) -> dict:
     if event["event_id"] in state["applied_events"]:
         return deepcopy(state)
     if event["scope"] == "project" and event["project_id"] not in state["projects"]:
-        raise ValueError("Register the project before applying this event")
+        raise ValueError(
+            f"项目「{event['project_id']}」还没登记：这条是项目级事件，得先让库认得它。\n"
+            f"  {registered_projects_line(state)}\n"
+            f"  要登记：`intent project --id {event['project_id']} --name <名字> "
+            "--intent <这个项目要做什么> --workspace <目录>`\n"
+            "  本该全局的就改：scope 写 global、去掉 project_id。"
+        )
     result = deepcopy(state)
     operation = event.get("operation", "upsert")
     if operation == "withdraw" or event.get("supersedes"):
         target = event.get("target") if operation == "withdraw" else event["supersedes"]
         old = next((rule for rule in result["rules"] if rule["id"] == target), None)
-        if not old or old["status"] not in {"active", "candidate"}:
-            raise ValueError("Target rule is missing or no longer usable")
+        if not old:
+            raise ValueError(
+                f"要替代的对象 id「{target}」在库里不存在。\n"
+                f"  {rule_ids_line(result, {'active', 'candidate'})}\n"
+                "  要按关键词找：`intent search --query <关键词>`"
+            )
+        if old["status"] not in {"active", "candidate"}:
+            raise ValueError(
+                f"要替代的 id「{target}」现在已经是 {old['status']}，不能拿它当替代对象。\n"
+                f"  看它当时为什么关：`intent show --id {target}`\n"
+                f"  {rule_ids_line(result, {'active', 'candidate'})}"
+            )
         if (old["scope"], old.get("project_id")) != (
             event["scope"],
             event.get("project_id"),
         ):
-            raise ValueError("Scope change requires a separate explicit decision")
+            mine = (
+                "全局" if not old.get("project_id") else f"项目「{old['project_id']}」"
+            )
+            yours = (
+                "全局"
+                if not event.get("project_id")
+                else f"项目「{event['project_id']}」"
+            )
+            raise ValueError(
+                f"归属对不上：id「{target}」是{mine}的，这条事件写的是{yours}。\n"
+                "  换归属等于改这条判断的范围，得单独发一条明确的判断（本人点头），"
+                "不能在替代时顺手改。"
+            )
         old["status"] = "withdrawn" if operation == "withdraw" else "superseded"
         old["closed_by_event"] = event["event_id"]
         if operation != "withdraw":
@@ -322,7 +417,10 @@ def plan_event(state: dict, event: dict) -> dict:
         for parent_id in rule.get("derived_from") or []:
             parent = next((r for r in result["rules"] if r["id"] == parent_id), None)
             if parent is None:
-                raise ValueError("Derived rule refers to an unknown parent")
+                raise ValueError(
+                    f"derived_from 里的 id「{parent_id}」在库里不存在。\n"
+                    "  先确认祖先版 id 有没有写错；祖先还没落盘的，先把祖先那条落进来。"
+                )
             for exclusion in parent.get("exclusions") or []:
                 if exclusion not in inherited:
                     inherited.append(exclusion)
@@ -638,12 +736,32 @@ def collection_focus(events: list[dict], project_id: str | None) -> dict:
     }
 
 
+def unknown_project_message(state: dict, project_id: str) -> str:
+    """--project 指到不存在的项目时：点名写错的值、列出已登记的、给出登记命令。"""
+    known = state.get("projects") or {}
+    tip = (
+        "要登记新的：`intent project --id <id> --name <名字> "
+        "--intent <这个项目要做什么> --workspace <目录>`"
+    )
+    if not known:
+        return f"项目「{project_id}」不存在：这个库还没登记过任何项目。\n  {tip}"
+    rows = "、".join(
+        f"{pid}（{project.get('name') or pid}）"
+        for pid, project in sorted(known.items())
+    )
+    return (
+        f"项目「{project_id}」不存在：这个库里没有这个项目。\n"
+        f"  已登记的是：{rows}\n"
+        f"  {tip}"
+    )
+
+
 def resolve_project(
     state: dict, project_id: str | None, workspace: str | None
 ) -> str | None:
     """只按明确映射识别工作区；重叠映射歧义或显式项目冲突时拒绝猜测。"""
     if project_id and project_id not in state["projects"]:
-        raise ValueError("Unknown project; confirm identity before consulting")
+        raise ValueError(unknown_project_message(state, project_id))
     if not workspace:
         return project_id
     current = os.path.normcase(os.path.abspath(workspace))
@@ -710,7 +828,7 @@ def candidate_hint(state: dict, query: str, project_id: str | None) -> dict | No
         "candidates": hints[:3],
         "note": (
             f"另有 {len(hints)} 条候选判断与这次相关，还没确认成要求；"
-            "看内容：intent show <id>"
+            "看内容：intent show --id <id>"
         ),
     }
 
@@ -729,7 +847,7 @@ def build_brief(
     将不相关要求或历史候选提升为当前判断。字符数不是模型 token 计费量。
     """
     if project_id and project_id not in state["projects"]:
-        raise ValueError("Unknown project")
+        raise ValueError(unknown_project_message(state, project_id))
     if limit < 1 or budget < 1:
         raise ValueError("limit and budget must be positive")
     focus = collection_focus(events, project_id)
@@ -807,7 +925,7 @@ def assess_feedback(
         validate_query(event)
     project_id = event.get("project_id")
     if project_id and project_id not in state["projects"]:
-        raise ValueError("Unknown project")
+        raise ValueError(unknown_project_message(state, project_id))
     needle = terms(event["statement"])
     grams = spelling_grams(event["statement"])
     candidates = []
@@ -902,12 +1020,72 @@ def assess_feedback(
     }
 
 
+class StoreCheckError(ValueError):
+    """自检发现的问题里，能自己动手修的那类：带一句可粘的下一步。
+
+    为啥要带：`check` 的四行表末尾本来会写"下一步"，但以前所有库错都落到同一句
+    "修 data/state.json 或从备份覆盖"，索引落后这种重生成一下就好的事也被指去改状态文件，
+    照着做反而更糟。
+    """
+
+    def __init__(self, message: str, next_step: str):
+        super().__init__(message)
+        self.next_step = next_step
+
+
+def missing_item_message(
+    state: dict, events: list[dict], item_id: str, project_id: str | None
+) -> str:
+    """按 --id 找不到时，说清是哪个 id、库里现有哪些、下一步敲什么。"""
+    known: dict[str, dict] = {}
+    for rule in state.get("rules", []):
+        known.setdefault(rule["id"], rule)
+    for event in events:
+        known.setdefault(event["event_id"], event)
+    item = known.get(item_id)
+    if item is not None:
+        owner = item.get("project_id")
+        what = "判断" if item.get("statement") else "记录"
+        if owner:
+            return (
+                f"id「{item_id}」是项目「{owner}」下的{what}，不在你说的「{project_id or '全局'}」里。\n"
+                f"  按它自己的项目看：`intent show --id {item_id} --project {owner}`\n"
+                f"  不带 --project 看全部：`intent show --id {item_id}`"
+            )
+        return (
+            f"id「{item_id}」是全局的{what}，不在你说的「{project_id}」里。\n"
+            f"  不带 --project 就能看：`intent show --id {item_id}`"
+        )
+    rules = state.get("rules", [])
+    if not rules and not events:
+        return (
+            f"库里没有 id「{item_id}」：这个库还没记过任何东西。\n"
+            "  先记一条：`intent record --input <事件.json>`；"
+            "不知道模板长什么样，先跑 `intent demo` 看整套。"
+        )
+    listed = []
+    for known_id, record in known.items():
+        statement = record.get("statement")
+        if statement:
+            short = statement if len(statement) <= 16 else statement[:16] + "…"
+            listed.append(f"{known_id}（规则：{short}）")
+        else:
+            listed.append(f"{known_id}（记录）")
+        if len(listed) >= 8:
+            break
+    return (
+        f"库里没有 id「{item_id}」。现有的是：\n  "
+        + "\n  ".join(listed)
+        + "\n  要按关键词找：`intent search --query <关键词>`"
+    )
+
+
 def show_items(
     state: dict, events: list[dict], ids: list[str], project_id: str | None
 ) -> dict:
     """按 ID 展开来源；历史规则返回当前状态，避免误将旧原文视为有效判断。"""
     if project_id and project_id not in state["projects"]:
-        raise ValueError("Unknown project")
+        raise ValueError(unknown_project_message(state, project_id))
     items = {event["event_id"]: event for event in events}
     items.update({rule["id"]: rule for rule in state["rules"]})
     selected = []
@@ -917,14 +1095,21 @@ def show_items(
         if item is None or (
             item["scope"] == "project" and item.get("project_id") != project_id
         ):
-            raise ValueError("Item missing or outside the selected project")
+            raise ValueError(missing_item_message(state, events, item_id, project_id))
         selected.append(deepcopy(item))
     return {"revision": state["revision"], "items": selected}
 
 
 def safe_path(root: Path, path: Path) -> Path:
     """限制内部访问于技能根目录，并拒绝符号链接/Windows 重解析路径。"""
-    relative = path.absolute().relative_to(root)
+    try:
+        relative = path.absolute().relative_to(root)
+    except ValueError:
+        # 原来直接把 Python 的 relative_to 说法丢出去：
+        # `'/tmp/x.zip' is not in the subpath of '/tmp/p80'`。
+        raise ValueError(
+            f"这个路径在库目录之外：{path}（库是 {root}）\n  库只读写自己目录里的文件。"
+        )
     current = root
     for part in relative.parts:
         current = current / part
@@ -934,7 +1119,10 @@ def safe_path(root: Path, path: Path) -> Path:
                 getattr(attributes, "st_file_attributes", 0)
                 & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
             ):
-                raise ValueError(f"Linked path is not allowed: {current}")
+                raise ValueError(
+                    f"这个路径是符号链接（或 Windows 重解析点），库只认真实文件：{current}\n"
+                    "  换成真实的文件/目录，别用链接指过去。"
+                )
     # macOS 的 /var 是指向 /private/var 的符号链接：根与目标都解析后再比，
     # 否则临时目录里建的库一律被判成「越界」。
     path.resolve().relative_to(root.resolve())
@@ -1232,8 +1420,8 @@ def import_scan(
         # 空库时的原始 errno 会把 Windows 路径再转义一遍，读起来像程序坏了；
         # 这里说清缺的是什么、下一步做什么。
         raise ValueError(
-            f"import scan needs an existing store at {root} — run `intent init` "
-            "first, or point --root at the store you already have."
+            f"这个目录还没有判断库（{root}）：扫描要拿库里的判断查重。"
+            "先 intent init 建库，或把 --root 指到你已经有的那个库。"
         ) from None
     project_id = resolve_project(state, project, None)
     scope = "project" if project_id else "global"
@@ -1353,10 +1541,18 @@ def import_boundary(
 def import_apply(root: Path, payload: dict, expected_revision: int) -> dict:
     """把已确认的候选逐条走 learn；缺理由或缺例外就整批拒绝，不猜、不代填。"""
     if not isinstance(payload.get("candidates"), list):
-        raise ValueError("Import file needs a candidates list")
+        raise ValueError(
+            "这份文件里没有 candidates 数组：apply 只吃 intent import scan 扫出来的候选表。"
+            "先扫一份：intent import scan --from <目录或文件> --out 候选.json，"
+            "把 accept / reason / conditions / exclusions 填好再 apply；"
+            "导出文件（export 产的那份）和别的 json 都不能拿来 apply。"
+        )
     scope = payload.get("scope", "global")
     if scope not in {"global", "project"}:
-        raise ValueError("scope must be global or project")
+        raise ValueError(
+            f"候选文件里的 scope 是「{scope}」：只认 global（全库）或 project（某个项目），"
+            "改这一行再 apply。"
+        )
     project_id = payload.get("project_id")
     accepted = [item for item in payload["candidates"] if item.get("accept") is True]
     incomplete = [
@@ -1768,10 +1964,21 @@ def export_files(root: Path, mode: str) -> dict[str, bytes]:
 
 
 def export_bundle(root: Path, mode: str, output: Path) -> dict:
-    output = safe_path(root, output if output.is_absolute() else root / output)
+    raw = output if output.is_absolute() else root / output
+    try:
+        raw.absolute().relative_to(root)
+    except ValueError:
+        raise ValueError(
+            f"导出包只能写在库里的 exports/ 下：现在给的是 {raw}（库是 {root}）\n"
+            "  例：intent export --mode public --out exports/intent-memory.zip"
+        )
+    output = safe_path(root, raw)
     relative = output.relative_to(root)
     if not relative.parts or relative.parts[0] != "exports":
-        raise ValueError("Write exports beneath this skill's exports/ directory")
+        raise ValueError(
+            f"导出包只能写在 exports/ 下：现在给的是 {output}（库是 {root}）\n"
+            "  例：--out exports/intent-memory.zip"
+        )
     output.parent.mkdir(parents=True, exist_ok=True)
     with write_lock(root):
         state = load_state(root)
@@ -1875,9 +2082,11 @@ def integration_report(
         store = check(root, repair=repair)
     except (ValueError, OSError) as error:
         # 库已经存在却报错时，"再 init 一次"是错的方向——那会让人以为要重建库。
-        if (root / "data/state.json").exists():
+        # 能自己修的问题自带下一步；指去改状态文件反而会误导。
+        next_step = getattr(error, "next_step", None) or ""
+        if not next_step and (root / "data/state.json").exists():
             next_step = f"按上面的错修 data/state.json，或从 {root / 'data/backups'} 里最近一份覆盖回来"
-        else:
+        elif not next_step:
             next_step = f"intent init --root {root}"
         rows.append(
             {"step": "库", "ok": False, "detail": str(error), "next": next_step}
@@ -1899,6 +2108,22 @@ def integration_report(
                     f"按事件重放改回 {fixed['rules']} 条规则"
                     f"（去掉 {len(fixed['removed'])} 条、补回 {len(fixed['restored'])} 条），"
                     f"原文件备份在 {fixed['backup']}"
+                ),
+            }
+        )
+
+    if store.get("index_fixed"):
+        rows.append({"step": "修复", "ok": True, "detail": "data/index.md 跟判断对不上，已按判断重建"})
+
+    if store.get("revision_fixed"):
+        fixed_rev = store["revision_fixed"]
+        rows.append(
+            {
+                "step": "修复",
+                "ok": True,
+                "detail": (
+                    f"状态文件 revision {fixed_rev['from']} → {fixed_rev['to']}"
+                    f"（原文件备份在 {fixed_rev['backup']}）"
                 ),
             }
         )
@@ -2127,7 +2352,7 @@ def rule_disagreements(stored: list[dict], replayed: list[dict]) -> list[dict]:
 
 def describe_disagreements(disagreements: list[dict], stored: int, replayed: int) -> str:
     lines = [
-        f"Rules disagree with applied source history: "
+        f"判断跟已应用的事件历史对不上："
         f"{len(disagreements)} 处不同（库里 {stored} 条，重放 {replayed} 条）"
     ]
     for item in disagreements[:8]:
@@ -2148,14 +2373,20 @@ def describe_disagreements(disagreements: list[dict], stored: int, replayed: int
     return "\n".join(lines)
 
 
-def repair_rules(root: Path, replayed: list[dict]) -> dict:
-    """按重放结果替换规则，替换前把原文件留一份。"""
+def backup_state_file(root: Path) -> Path:
+    """改库之前先留一份原文件：这类修复都是原地覆盖，没有备份就没法回退。"""
     state_path = safe_path(root, root / "data/state.json")
     backup_dir = safe_path(root, root / "data/backups")
     backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = timestamp().replace(":", "").replace("-", "")
     backup = backup_dir / f"state-{stamp}.json"
     backup.write_bytes(state_path.read_bytes())
+    return backup
+
+
+def repair_rules(root: Path, replayed: list[dict]) -> dict:
+    """按重放结果替换规则，替换前把原文件留一份。"""
+    backup = backup_state_file(root)
     state = load_state(root)
     removed = sorted({rule["id"] for rule in state["rules"]} - {rule["id"] for rule in replayed})
     restored = sorted({rule["id"] for rule in replayed} - {rule["id"] for rule in state["rules"]})
@@ -2168,6 +2399,21 @@ def repair_rules(root: Path, replayed: list[dict]) -> dict:
         "removed": removed,
         "restored": restored,
     }
+
+
+def recover_revision(root: Path, revision: int) -> dict:
+    """状态文件的 revision 落后于事件历史时，按重放出来的 revision 写回（先备份）。
+
+    没有这一步时 `check` 只会让人去 `--repair`，而 `--repair` 原来只管规则、不管版本号，
+    照着抄的人会原地打转——实测撞到过。
+    """
+    backup = backup_state_file(root)
+    state = load_state(root)
+    before = state["revision"]
+    state["revision"] = revision
+    commit_state(root, state)
+    save_index(root, state)
+    return {"backup": str(backup), "from": before, "to": revision}
 
 
 def check(root: Path, repair: bool = False) -> dict:
@@ -2196,16 +2442,20 @@ def check(root: Path, repair: bool = False) -> dict:
         missing = sorted(set(state["applied_events"]) - set(events))
         # 这条修不了：重放要靠事件本身，事件没了就无从核对，只能说清缺哪几个。
         raise ValueError(
-            f"Applied event history is missing: {', '.join(missing[:5])}"
+            "库比 data/inbox 少了已经应用过的事件："
+            + ", ".join(missing[:5])
             + (f" 等 {len(missing)} 个" if len(missing) > 5 else "")
-            + "（data/inbox 里找不到这些事件，无法重放核对；从备份恢复 inbox 再试）"
+            + "。重放核对靠事件本身，缺了就没法核；"
+            "从备份把 data/inbox 里这几个 json 恢复回来，再跑 intent check（--repair 也补不出来）。"
         )
     orphan_rules = sorted({rule["id"] for rule in state["rules"]} - set(events))
     if orphan_rules and not repair:
         raise ValueError(
-            f"Rule source event is missing: {', '.join(orphan_rules[:5])}"
+            "这些判断的原始事件已经不在 data/inbox 了："
+            + ", ".join(orphan_rules[:5])
             + (f" 等 {len(orphan_rules)} 条" if len(orphan_rules) > 5 else "")
-            + "（这些判断引用的原始事件已不在 data/inbox；确认可以丢掉再：intent check --repair）"
+            + "。判断还在、来路没了，重放时对不上账；"
+            "确认这些判断可以丢掉，再跑 intent check --repair 只按现存事件重建库。"
         )
     # 按应用顺序重放事件，核对规则内容及生效/退出状态，防止只核验 ID 漏掉漂移。
     replayed = {**empty_state(), "projects": deepcopy(state["projects"])}
@@ -2224,11 +2474,32 @@ def check(root: Path, repair: bool = False) -> dict:
         catalog = read_capabilities(root, state)
     else:
         repaired = None
+    revision_fixed = None
     if state["revision"] < replayed["revision"]:
-        raise ValueError("Revision predates applied source history")
+        # 常见于从旧备份恢复了 state.json：规则是重放出来的，状态版本号却停在旧值。
+        if not repair:
+            raise StoreCheckError(
+                f"这份库比它自己的事件历史旧：data/state.json 的 revision 是 "
+                f"{state['revision']}，把 data/inbox 里的事件重放一遍能到 {replayed['revision']}。\n"
+                "  按事件重放改回来（先备份到 data/backups/）：intent check --repair\n"
+                "  想直接换回某份备份：从 data/backups 里挑一份覆盖 data/state.json",
+                "intent check --repair（按事件重放，先备份再改）",
+            )
+        revision_fixed = recover_revision(root, replayed["revision"])
+        state = load_state(root)
+    index_fixed = False
     index = safe_path(root, root / "data/index.md").read_text(encoding="utf-8")
     if index != render_index(state):
-        raise ValueError("Index stale; run index to rebuild")
+        # 索引只是给人看和 grep 用的，判断本身没问题；重生成一下就回去。
+        if not repair:
+            raise StoreCheckError(
+                "库里的 data/index.md 跟判断对不上：索引是给人看和 grep 的，判断本身没问题。\n"
+                "  重新生成：intent index（或 intent check --repair，顺带也重建）\n"
+                "  索引只在改过没提交时才会这样，git diff data/index.md 能看出差在哪",
+                "intent index（重建检索索引）",
+            )
+        save_index(root, state)
+        index_fixed = True
     # Compare local CLI and MCP paths without sending the user's home path to the model.
     normalized_root = os.path.normcase(str(root.resolve()))
     return {
@@ -2241,6 +2512,8 @@ def check(root: Path, repair: bool = False) -> dict:
         "assets": len(catalog["assets"]),
         "asset_uses": len(catalog["uses"]),
         "repaired": repaired,
+        "revision_fixed": revision_fixed,
+        "index_fixed": index_fixed,
     }
 
 
@@ -2581,14 +2854,50 @@ def check_report(result: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def report_target(path_text: str, text: str) -> Path:
-    """--report 既可以给文件，也可以给目录：给目录就按规矩起名。"""
+def describe_os_error(error: OSError) -> str:
+    """把 errno 翻成人话：EACCES / ENOTDIR / EEXIST 混在一起时，人只看得到数字。"""
+    reason = {
+        errno.EACCES: "这一层没有写权限",
+        errno.EPERM: "这一层没有写权限",
+        errno.ENOTDIR: "路径中间那一段是文件，不是目录",
+        errno.EEXIST: "要当目录用的地方已经有同名文件",
+        errno.ENOENT: "上级目录不存在，也建不起来",
+        errno.ENOSPC: "盘满了",
+        errno.EROFS: "这个盘是只读的",
+    }.get(error.errno, error.strerror or "写不进去")
+    where = error.filename
+    return f"{where}：{reason}" if where else reason
+
+
+def report_target(path_text: str, name: str, hint: str = "testing/reports/") -> Path:
+    """--report 既可以给文件，也可以给目录：给目录就按 CI 认的规矩起名。
+
+    写不进去（父目录是文件、路径没权限）时说清是哪一段挡住了、换什么写，
+    别让 `--report /nope/r.md` 回一句 `[Errno 13] Permission denied: '/nope'`。
+    """
     target = Path(path_text).expanduser()
     as_dir = path_text.endswith(("/", os.sep)) or target.is_dir()
-    if as_dir:
-        target.mkdir(parents=True, exist_ok=True)
-        return target / report_name(text, git_user_name())
-    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if as_dir:
+            target.mkdir(parents=True, exist_ok=True)
+            return target / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        return target
+    except OSError as error:
+        raise ValueError(
+            f"报告写不进这个路径：{describe_os_error(error)}\n"
+            f"  换一个能写的路径，比如 --report {hint}"
+        )
+
+
+def write_report(target: Path, text: str) -> Path:
+    """落报告；写不进去时说这是哪一步失败，别只丢 errno。"""
+    try:
+        target.write_text(text, encoding="utf-8")
+    except OSError as error:
+        raise ValueError(
+            f"报告写不进去：{describe_os_error(error)}\n  换一个路径，或者先腾出空间。"
+        )
     return target
 
 
@@ -3048,8 +3357,12 @@ def main() -> int:
                 demo=args.demo,
             )
             if args.report:
-                target = report_target(args.report, text)
-                target.write_text(gate_report(result), encoding="utf-8")
+                target = report_target(
+                    args.report,
+                    report_name(text, git_user_name()),
+                    "testing/break-cases/",
+                )
+                write_report(target, gate_report(result))
                 result["report"] = str(target)
                 # 名字不是 CI 认的那种时，把该用的名字直接给出来，别让人交了才红。
                 if not REPORT_NAME.match(target.name):
@@ -3091,7 +3404,7 @@ def main() -> int:
         elif args.command == "search":
             state = load_state(root)
             if args.project and args.project not in state["projects"]:
-                raise ValueError("Unknown project; confirm identity before consulting")
+                raise ValueError(unknown_project_message(state, args.project))
             result = {
                 "revision": state["revision"],
                 "project": state["projects"].get(args.project),
@@ -3122,14 +3435,10 @@ def main() -> int:
             if args.text or args.workflow or args.report:
                 print(format_integration(report))
                 if args.report:
-                    target = Path(args.report).expanduser()
-                    as_dir = args.report.endswith(("/", os.sep)) or target.is_dir()
-                    if as_dir:
-                        target.mkdir(parents=True, exist_ok=True)
-                        target = target / check_report_name(git_user_name())
-                    else:
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(check_report(report), encoding="utf-8")
+                    target = report_target(
+                        args.report, check_report_name(git_user_name()), "testing/reports/"
+                    )
+                    write_report(target, check_report(report))
                     print(f"\n报告   {target}（按 testing/README.md 提交；宿主没接就留「未接」）")
                     if not re.match(r"^\d{4}-\d{2}-\d{2}-[a-z0-9]+-[a-z0-9._-]+\.md$", target.name):
                         print(f"改名   {check_report_name(git_user_name())}（CI 按文件名查日期和平台）")
