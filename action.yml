@@ -188,8 +188,9 @@ runs:
             lines += [
                 "",
                 f"> Weak match: the only shared term is `{anchor}` (similarity {top.get('similarity')}). "
-                "If this change is unrelated to that judgment, record an exception (`intent learn`) "
-                "and the gate stops firing on it.",
+                "If this change is unrelated to that judgment, the judgment is too broad: read it "
+                "(`intent show <id>`), then withdraw it (record a `withdraw` event with `target=<id>` "
+                "and apply it). Learning another judgment with `intent learn` does not clear this red.",
             ]
         lines += [
             "",

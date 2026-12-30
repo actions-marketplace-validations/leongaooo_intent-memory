@@ -2875,8 +2875,17 @@ def format_gate(result: dict) -> str:
                 f"依据   只靠一个词「{shared[0] if shared else '?'}」，整句相似度 {top['similarity']}："
                 "这可能是一条误红"
             )
+            # 以前这里写「记一条 exception（intent learn），下次不再红」——实测是假的：
+            # learn 只会多记一条判断，原来那条照样红（真库里红数从 1 变 2）；真能消红的是
+            # 把那条判断撤下（record 一条 operation=withdraw + target，再 apply）。
+            # 撤判断等于改口径，得本人点头，不能在这里暗示一学就过。
             lines.append(
-                "       确认和这次改动无关，就给它记一条 exception（intent learn），下次不再红"
+                f"       确认和这次改动无关，说明「{top.get('id') or '<id>'}」这条放得太宽："
+                "先 intent show <id> 核原话"
+            )
+            lines.append(
+                "       要收窄就撤下它（record 一条 operation=withdraw、target=<id> 的事件，再 apply），"
+                "这属于改判断，得本人点头；只 learn 一条新判断不会让这条红消失"
             )
     else:
         lines.append("结论   不会红：record_new_evidence，库里没有相近判断")
@@ -2923,7 +2932,9 @@ def gate_summary(result: dict) -> str:
                 "",
                 f"> Weak match: the only shared term is `{anchor}` "
                 f"(similarity {top.get('similarity')}). If this change is unrelated to that "
-                "judgment, record an exception (`intent learn`) and the gate stops firing on it.",
+                "judgment, the judgment is too broad: read it (`intent show <id>`), then withdraw it "
+                "(record a `withdraw` event with `target=<id>` and apply it). Learning another "
+                "judgment with `intent learn` does not clear this red.",
             ]
     else:
         lines.append("No recorded judgment collides with this proposal.")
