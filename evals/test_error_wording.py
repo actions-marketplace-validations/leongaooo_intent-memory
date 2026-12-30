@@ -129,6 +129,94 @@ class ErrorWordingTest(unittest.TestCase):
                 self.assertIn("--report", message)
                 self.assertNotIn("Errno", message)
                 self.assertNotIn("Not a directory", message)
+    def _prepare_writable_store(self) -> None:
+        run(["init"], self.home, self.work)
+        run(
+            [
+                "authorize",
+                "--source",
+                "2026-12-30 的对话",
+                "--quote",
+                "订单列表以后按 50 条一页",
+            ],
+            self.home,
+            self.work,
+        )
+        run(
+            [
+                "project",
+                "--id",
+                "shop",
+                "--name",
+                "店铺",
+                "--intent",
+                "订单后台",
+                "--workspace",
+                str(self.work),
+            ],
+            self.home,
+            self.work,
+        )
+
+    def test_learn_unknown_kind_lists_the_real_ones(self) -> None:
+        """`intent learn --kind rule` 原来只回 `Unknown event kind`：连能写哪几种都不说。"""
+        self._prepare_writable_store()
+        done = run(
+            [
+                "learn",
+                "--kind",
+                "rule",
+                "--project",
+                "shop",
+                "--statement",
+                "订单列表一页最多 50 条",
+                "--when",
+                "分页列表页",
+                "--except",
+                "报表导出不分页",
+                "--reason",
+                "超过 50 条用户找不到自己那行",
+                "--quote",
+                "订单列表以后按 50 条一页",
+                "--reference",
+                "2026-12-30 的对话",
+            ],
+            self.home,
+            self.work,
+        )
+        self.assertEqual(done.returncode, 1, done.stdout)
+        message = json.loads(error_text(done))["error"]
+        self.assertIn("不认识", message)
+        self.assertIn("rule", message)
+        self.assertIn("project-decision", message)
+        self.assertIn("preference", message)
+        self.assertNotIn("Unknown event kind", message)
+
+    def test_record_unknown_kind_points_at_the_real_ones(self) -> None:
+        """record 走的是同一条校验，别只在 learn 那一头说人话。"""
+        self._prepare_writable_store()
+        event = {
+            "kind": "rule",
+            "scope": "global",
+            "statement": "订单列表一页最多 50 条",
+            "reason": "超过 50 条找不到自己那行",
+            "conditions": ["分页列表页"],
+            "exclusions": ["报表导出不分页"],
+            "source": {
+                "type": "explicit_user",
+                "reference": "2026-12-30 的对话",
+                "quote": "订单列表以后按 50 条一页",
+            },
+            "status": "active",
+        }
+        path = self.work / "event.json"
+        path.write_text(json.dumps(event, ensure_ascii=False), encoding="utf-8")
+        done = run(["record", "--input", str(path)], self.home, self.work)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        message = json.loads(error_text(done))["error"]
+        self.assertIn("不认识", message)
+        self.assertIn("business-fact", message)
+        self.assertNotIn("Unknown event kind", message)
 
 
 class InputFileWordingTest(unittest.TestCase):
