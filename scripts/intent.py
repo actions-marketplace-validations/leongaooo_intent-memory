@@ -3116,6 +3116,33 @@ def use_utf8_stdio() -> None:
             continue
 
 
+def hoist_global_options(argv: list[str]) -> list[str]:
+    '''`intent check --root <库>` 是几乎每个新用户都会写的顺序，而 argparse 只认子命令前面的 --root。
+
+    这里只把写在子命令后面的 --root（含 --root=<库>）挪到最前面，别的参数一概不动，
+    挪完仍由 argparse 判断对错——它本来就接受这种写法。没有 --root 就原样返回。
+    '''
+    moved: list[str] = []
+    rest: list[str] = []
+    skip_next = False
+    for index, token in enumerate(argv):
+        if skip_next:
+            skip_next = False
+            continue
+        if token == "--root":
+            if index + 1 < len(argv):
+                moved.extend([token, argv[index + 1]])
+                skip_next = True
+            else:
+                rest.append(token)
+            continue
+        if token.startswith("--root="):
+            moved.append(token)
+            continue
+        rest.append(token)
+    return moved + rest if moved else argv
+
+
 def main() -> int:
     use_utf8_stdio()
     if len(sys.argv) > 1 and sys.argv[1] == "install-skill":
@@ -3343,7 +3370,7 @@ def main() -> int:
     exporter = add_command("export", "按白名单导出判断库；public 不带原话")
     exporter.add_argument("--mode", choices=("public", "private"), default="public")
     exporter.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(hoist_global_options(sys.argv[1:]))
     # pip 装完第一次跑的时候目录还不存在，建一个空目录再解析，
     # 免得用户先得 mkdir 才能 init。demo 不写库，连目录都不建。
     if args.command == "demo" or (args.command == "gate" and args.demo):
