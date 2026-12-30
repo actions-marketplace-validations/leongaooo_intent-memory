@@ -28,6 +28,8 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "intent.py"
 # "库里没有这个 id / 它不在当前项目里"要能认出来；具体措辞随中文改造动，别把
 # 这一句当契约钉死（MCP 侧也是两种都认）。
 MISSING_WORDS = (
+    "库里没有 id",
+    "不在你说的",
     "Item missing or outside the selected project",
     "没有这个 ID",
     "属于项目",
