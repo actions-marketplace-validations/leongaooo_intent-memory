@@ -1,0 +1,9 @@
+{
+  "decision": "填一条真实规则，一句话，带上数字更好",
+  "condition": "这条规则在什么场景下适用（具体到页面、接口、链路）",
+  "exclusion": "这条规则在什么具体场景下不适用",
+  "reason": "为什么定成这个数/这个做法",
+  "quote": "定这条规则的人的原话，一字不改",
+  "source": "https://链接到当时的 issue / PR / 文档",
+  "author": "your-github-handle"
+}

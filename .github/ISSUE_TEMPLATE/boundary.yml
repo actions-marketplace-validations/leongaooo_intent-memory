@@ -1,0 +1,69 @@
+name: 贴一条边界（规则 + 它不成立的地方）
+description: 一条真实的决定，加上它什么时候不适用、为什么这么定。会进测试语料，署你的名
+title: "[boundary] "
+labels: ["boundary"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        想让 agent 记住的不是「每页 50 条」，而是「50，但导出那条路除外」。
+        填三样就够：**条件、例外、理由**。带上原话更好——后来的人才知道这是谁定的、凭的是什么。
+
+        想直接进仓库、署你的名：把这个形状抄成一个 JSON 文件，PR 到
+        [`examples/boundaries/`](https://github.com/leongaooo/intent-memory/blob/main/examples/boundaries/README.md)，CI 会校验字段。
+        这里填的内容我会整理成同样的文件，署名照你写的来。
+  - type: input
+    id: decision
+    attributes:
+      label: 那条规则本身
+      description: 一句话，带数字最好。
+      placeholder: 订单列表默认每页 50 条
+    validations:
+      required: true
+  - type: input
+    id: condition
+    attributes:
+      label: 它什么时候适用
+      description: 具体到页面、接口、链路，别写「一般情况下」。
+      placeholder: 后台运营列表与导出场景
+    validations:
+      required: true
+  - type: input
+    id: exclusion
+    attributes:
+      label: 它什么时候不适用
+      description: 一个具体场景。写「离线批处理要跑几分钟」，不写「视情况而定」。
+      placeholder: 移动端窄屏仍用 20 条
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: 为什么定成这样（发生过什么）
+      description: 数字背后的那次事故或那次反馈。写得出过程和后果，比一句「性能考虑」有用得多。
+      placeholder: 运营一次导出三千单，20 条一页要翻 150 次。
+    validations:
+      required: true
+  - type: textarea
+    id: quote
+    attributes:
+      label: 本人原话
+      description: 一字不改。没留下原话就写「没留」，不要替人补。
+      placeholder: 导出三千单要点一百五十次，分页改五十。
+    validations:
+      required: false
+  - type: input
+    id: author
+    attributes:
+      label: 署名
+      description: 用 GitHub 账号名，或者写「匿名」——匿名也收，只是不进署名表。
+      placeholder: your-github-handle
+    validations:
+      required: true
+  - type: checkboxes
+    id: publish
+    attributes:
+      label: 发布
+      options:
+        - label: 这段内容可以公开引用，并且可以进仓库的测试语料
+          required: true
