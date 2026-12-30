@@ -2010,31 +2010,71 @@ def register_project(root: Path, args: argparse.Namespace) -> dict:
     workspaces = (
         [str(Path(os.getcwd()))] if args.workspace is None else list(args.workspace)
     )
-    project_id = args.id or project_id_from(args.name, workspaces)
+    # --name / --intent 不再由 argparse 强制：给已在库里的项目补一个目录（或改个名字）
+    # 时，人手上没有这两样，被迫重敲一遍就等于重新登记一次——名字写歪、intent 写丢，
+    # 库里就悄悄换了一份。只在"新建"时才追问。
+    given_name = (args.name or "").strip()
+    given_intent = (args.intent or "").strip()
+    project_id = (args.id or "").strip()
+    if not project_id:
+        if not given_name:
+            raise ValueError(
+                "登记新项目要 --name（项目叫什么）和 --intent（这个项目要做什么）；"
+                "只想给已有项目补目录：intent project --id <项目> --workspace <目录>"
+            )
+        project_id = project_id_from(given_name, workspaces)
     require_id(project_id, "project ID")
-    require_text(args.name, "project name")
-    require_text(args.intent, "project intent")
     with write_lock(root):
         authorize(root)
         state = load_state(root)
+        existing = state["projects"].get(project_id)
+        name = given_name or (existing or {}).get("name") or ""
+        intent = given_intent or (existing or {}).get("intent") or ""
+        missing = [
+            flag
+            for flag, value in (
+                ("--name（项目叫什么）", name),
+                ("--intent（这个项目要做什么）", intent),
+            )
+            if not value
+        ]
+        if missing:
+            hint = (
+                f"库里还没有项目「{project_id}」："
+                if not existing
+                else f"项目「{project_id}」里这两样是空的："
+            )
+            raise ValueError(
+                hint + "登记它要 " + "、".join(missing) + "。例如："
+                f"intent project --id {project_id} --name <名字> "
+                "--intent <这个项目要做什么> --workspace <目录>"
+            )
         expected = args.expected_revision
         if expected is None:
             expected = state["revision"]
         if state["revision"] != expected:
             raise ValueError("Revision conflict; reload before updating project")
+        # 只补目录 / 只改名时，没给的那几项沿用库里的原值，别清空。
         state["projects"][project_id] = {
-            "name": args.name,
-            "intent": args.intent,
+            "name": name,
+            "intent": intent,
             "workspaces": workspaces,
             "updated_at": timestamp(),
         }
         state["revision"] += 1
         commit_state(root, state)
-        return {
+        result = {
             "revision": state["revision"],
             "project_id": project_id,
             "workspaces": workspaces,
         }
+        if existing and not (given_name and given_intent):
+            result["note"] = (
+                "没给的那几项沿用原来的：名字「" + name + "」、"
+                "这个项目要做什么「" + intent + "」；"
+                "要让这个目录被认出来，跑 intent check --cwd <这个目录> 核一遍。"
+            )
+        return result
 
 
 def event_content(event: dict) -> dict:
@@ -3779,8 +3819,12 @@ def main() -> int:
     import_boundary_parser.add_argument("--expected-revision", type=int)
     project = add_command("project", "登记项目与工作区；登记过，hook 与 check 才认得出这个目录")
     project.add_argument("--id", help="默认按 --name 折成小写连字符")
-    project.add_argument("--name", required=True)
-    project.add_argument("--intent", required=True)
+    project.add_argument(
+        "--name", default=None, help="项目叫什么；给已有项目补目录 / 改名时可省，省了就沿用原来的"
+    )
+    project.add_argument(
+        "--intent", default=None, help="这个项目要做什么；给已有项目补目录时可省，省了就沿用原来的"
+    )
     project.add_argument(
         "--workspace",
         action="append",
