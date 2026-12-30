@@ -81,13 +81,38 @@ def assess(state: dict, text: str, scope: str, project_id: str | None) -> list[d
     return intent.assess_feedback(state, [], event)["candidates"]
 
 
+def with_context(state: dict, candidate: dict) -> dict:
+    """候选卡片只带判断、条件和例外，「为什么定」和「原文」要按 id 从库里取回来。
+
+    `rule_card()` 故意不带 `reason` 与 `source`——`brief`、`hook`、MCP 都靠它保持
+    一条一行。但这份输出的承诺是「原文、为什么定、什么情况除外，一起贴出来」，
+    缺了前两样，读评论的人只看到结论，没法判断该不该照这条改。只在这里补齐，
+    不动卡片本身。
+    """
+    for rule in state.get("rules") or []:
+        if rule.get("id") == candidate.get("id"):
+            extra = dict(candidate)
+            if rule.get("reason"):
+                extra["reason"] = rule["reason"]
+            if rule.get("source"):
+                extra["source"] = rule["source"]
+            return extra
+    return candidate
+
+
 def collect(state: dict, lines: list[dict], scope: str, project_id: str | None, floor: float) -> list[dict]:
     hits = []
     for line in lines:
         for candidate in assess(state, line["text"], scope, project_id):
             if candidate["similarity"] < floor:
                 continue
-            hits.append({"place": f"{line['file']}:{line['line']}", "text": line["text"], **candidate})
+            hits.append(
+                {
+                    "place": f"{line['file']}:{line['line']}",
+                    "text": line["text"],
+                    **with_context(state, candidate),
+                }
+            )
             break
     hits.sort(key=lambda item: -item["similarity"])
     return hits
