@@ -69,7 +69,11 @@ class WeakMatchTest(unittest.TestCase):
         text = intent.format_gate(result)
         self.assertIn("只靠一个词「method」", text)
         self.assertIn("可能是一条误红", text)
-        self.assertIn("exception", text)
+        # 以前这里承诺「记一条 exception（intent learn），下次不再红」——实测是假的：
+        # learn 只是多记一条判断，原来那条照样红。提示只能说真能消红的动作。
+        self.assertNotIn("下次不再红", text)
+        self.assertIn("withdraw", text)
+        self.assertIn("不会让这条红消失", text)
 
     def test_gate_json_carries_the_flag(self) -> None:
         """JSON 那一侧也要有，脚本才判得了"这条红弱不弱"。"""
@@ -106,13 +110,42 @@ class WeakMatchTest(unittest.TestCase):
         summary = intent.gate_summary(result)
         self.assertIn("Weak match", summary)
         self.assertIn("`method`", summary)
-        self.assertIn("exception", summary)
+        self.assertIn("withdraw", summary)
+        self.assertNotIn("stops firing", summary)
+
+    def test_exclusion_text_does_not_clear_the_red(self) -> None:
+        """例外写在那条判断里也不消红：gate 只看 statement 与专指词，不看 exclusions。
+
+        这是有意的语义（漏判是静默的、误红是可见的），也正因如此，「记一条 exception
+        下次就不再红」是假承诺；真出口是撤下那条判断（`withdraw`）。
+        """
+        store = bench.store()
+        store["rules"] = [
+            bench.rule(
+                "paging",
+                "订单列表一页 50 条",
+                "读取慢，一屏放不下",
+                ["所有订单列表页"],
+                ["对账时一页 100 条"],
+            )
+        ]
+        event = {
+            "kind": "project-decision",
+            "scope": "project",
+            "project_id": "bench",
+            "statement": "对账时一页 100 条",
+            "source": {"type": "observed", "reference": "bench", "quote": "对账时一页 100 条"},
+        }
+        result = intent.assess_feedback(store, [], event, 3)
+        self.assertEqual(result["next_action"], "review_existing", result)
 
     def test_action_yml_prints_the_same_line(self) -> None:
         """action 自己拼 summary（不走 gate_summary），两处口径要一起改。"""
         text = (ROOT / "action.yml").read_text(encoding="utf-8")
         self.assertIn("weak_match", text)
         self.assertIn("Weak match", text)
+        self.assertIn("withdraw", text)
+        self.assertNotIn("stops firing", text)
 
 
 if __name__ == "__main__":
