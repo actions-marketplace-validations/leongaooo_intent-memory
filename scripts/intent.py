@@ -3521,7 +3521,13 @@ def main() -> int:
                 )
                 result = attach_capabilities(root, state, result, args.query)
             elif args.command == "show":
-                result = show_items(state, events, args.id, args.project)
+                # 站在已登记的仓库里查刚学的那条判断，就该按这个仓库找；不然同一
+                # 目录里 brief 给得出、show 说"不在所选项目里"，而人根本没选过
+                # 项目，id 还是 learn 亲手给的。--project 明确指名时按指名的来。
+                project_id = args.project or resolve_project(
+                    state, None, os.getcwd()
+                )
+                result = show_items(state, events, args.id, project_id)
             else:
                 result = assess_feedback(
                     state, events, read_json(args.input), args.limit
