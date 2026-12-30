@@ -78,13 +78,19 @@ def read_capabilities(root: Path, state: dict) -> dict:
 
 
 def save_capability_input(
-    root: Path, payload: dict, expected_revision: int, usage: bool = False
+    root: Path, payload: dict, expected_revision: int | None, usage: bool = False
 ) -> dict:
-    """复用学习授权及全技能锁，独立资产 revision 不改个人判断历史。"""
+    """复用学习授权及全技能锁，独立资产 revision 不改个人判断历史。
+
+    资产库的 revision 是它自己的计数器，跟规则库的 revision 不是一回事；
+    不传就取当前值——硬要人先查一个数才肯存，是照模板抄的人第一批撞的墙。
+    """
     with write_lock(root):
         authorize(root)
         state = load_state(root)
         catalog = read_capabilities(root, state)
+        if expected_revision is None:
+            expected_revision = catalog["revision"]
         tools = capability_tools()
         planner = tools.record_use_plan if usage else tools.upsert_plan
         updated = planner(
@@ -120,10 +126,67 @@ def timestamp() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+JSON_FORM_HINTS = {
+    "Expecting value": "这里缺一个值——常见是空文件、多了一个逗号，或者用了单引号",
+    "Expecting property name enclosed in double quotes": "这里缺一个带双引号的键名——多了一个逗号也会落到这里",
+    "Expecting ':' delimiter": "键名后面少了冒号",
+    "Expecting ',' delimiter": "两个成员之间少了逗号",
+    "Extra data": "JSON 结束之后还有多余内容",
+    "Unterminated string starting at": "字符串没有收尾——少了右引号",
+    "Invalid control character": "字符串里有没转义的换行或制表符，要写成 \\n 或 \\t",
+    "Invalid \\escape": "字符串里的反斜杠用错了，Windows 路径要写成两个反斜杠",
+}
+JSON_TYPE_WORDS = {
+    dict: "对象", list: "数组", str: "字符串", bool: "布尔值",
+    int: "数字", float: "数字", type(None): "null",
+}
+
+
+def json_form_hint(message: str) -> str:
+    """把 Python 那句英文换成一句中文原因；认不出来就把原文带上，别丢信息。"""
+    for head, hint in JSON_FORM_HINTS.items():
+        if message.startswith(head):
+            return hint
+    return f"读不下去，原文是「{message}」"
+
+
 def read_json(path: Path) -> dict:
-    value = json.loads(path.read_text(encoding="utf-8-sig"))
+    """读一份 JSON 对象；读不动时说清是哪个文件、哪一行、下一步做什么。
+
+    `--input` 指向的文件多半是人手写的，`intent learn` 自己就会让人去写
+    `first-rule.json`。原生那句 `Expecting ',' delimiter: line 1 column 12`
+    既不说是哪个文件，也不说怎么办。
+    """
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        raise ValueError(
+            f"读不到这个文件：{path}。路径确认一下，"
+            "支持 --example 的命令可以直接打一份样例改了再喂进来。"
+        )
+    except UnicodeDecodeError:
+        raise ValueError(
+            f"这个文件不是 UTF-8：{path}。用记事本或编辑器另存成 UTF-8 再跑，"
+            "GBK 存下来的 JSON 读不出来。"
+        )
+    except OSError as error:
+        raise ValueError(f"读不动这个文件：{path}（{error.strerror}）") from error
+    if not text.strip():
+        raise ValueError(
+            f"这个文件是空的：{path}。--input 要一份 JSON 对象（大括号），空文件也算读不懂。"
+        )
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise ValueError(
+            f"这个文件不是合法 JSON：{path} 第 {error.lineno} 行第 {error.colno} 列附近："
+            f"{json_form_hint(error.msg)}。"
+        ) from error
     if not isinstance(value, dict):
-        raise ValueError(f"Expected JSON object: {path}")
+        word = JSON_TYPE_WORDS.get(type(value), type(value).__name__)
+        raise ValueError(
+            f"这个文件得是一个 JSON 对象（大括号）：{path}（现在读到的是{word}）。"
+        )
     return value
 
 
@@ -941,6 +1004,91 @@ def safe_path(root: Path, path: Path) -> Path:
     return path
 
 
+def lock_holder(lock: Path) -> str:
+    """锁文件里就写着谁占着、从什么时候开始；读不出来也说清楚，别让人去猜。"""
+    try:
+        lines = lock.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return "（读不出里面的内容）"
+    fields = {}
+    for line in lines:
+        key, separator, value = line.partition("=")
+        if separator and key.strip() and value.strip():
+            fields[key.strip()] = value.strip()
+    if "pid" in fields and "time" in fields:
+        return f"，里面写着 pid={fields['pid']}、开始于 {fields['time']}"
+    if fields:
+        return "，里面写着 " + "、".join(f"{key}={value}" for key, value in fields.items())
+    return "（里面没有写谁占着）"
+
+
+def lock_pid(lock: Path) -> int | None:
+    """锁文件里记的那个 pid；读不出来就别乱猜。"""
+    try:
+        lines = lock.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        key, separator, value = line.partition("=")
+        if separator and key.strip() == "pid" and value.strip().isdigit():
+            return int(value.strip())
+    return None
+
+
+def pid_is_running(pid: int) -> bool | None:
+    """这个 pid 在本机还在不在；判不了就返回 None，别让人以为已经查过了。
+
+    只送信号 0（不真发信号）。pid<=0 一律不送：0 打到的是整个进程组、-1 打到的是
+    所有进程。Windows 上 os.kill 的语义不同，这条路不判。
+    """
+    if pid <= 0 or os.name == "nt":
+        return None
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    return True
+
+
+def lock_owner_note(lock: Path) -> str:
+    """把「那个 pid 还在不在」的结论直接说出来，别让读的人自己去翻进程列表。"""
+    pid = lock_pid(lock)
+    if pid is None:
+        return ""
+    running = pid_is_running(pid)
+    if running is False:
+        return (
+            f"  这个 pid（{pid}）在本机已经没有了：基本是上次写到一半被打断留下的，"
+            "删掉这个锁文件再重试就行。\n"
+        )
+    if running is True:
+        return f"  这个 pid（{pid}）在本机还在跑：先等一下，别删。\n"
+    return ""
+
+
+def locked_message(lock: Path) -> str:
+    """崩溃留下的锁会挡住之后每一次写入；把是哪把锁、谁占的、该不该删一次说完。
+
+    0.7.36 只有 `Data is locked; check the writer before removing a stale lock`
+    这一句：不说锁文件在哪、谁占着、从什么时候开始，人只有两条错路——一直等下去，
+    或者直接把锁删了、正好撞上另一个进程在写（库可能是半份的）。锁本身不自动清是
+    故意的，所以更要让人敢判断它是不是残留。
+    """
+    # 第一句保持原样：它已经是用例与脚本认的稳定标识，换了等于悄悄改契约。
+    return (
+        "Data is locked; check the writer before removing a stale lock\n"
+        f"  锁文件 data/.write.lock 还在{lock_holder(lock)}。\n"
+        + lock_owner_note(lock)
+        + "  它写完了会自己删掉这个文件，正常情况等一下再跑就行。\n"
+        "  如果那是上次中断留下的（比如那个 pid 已经不在了、或者时间过去很久），"
+        "删掉这个锁文件再重试；不确定就先别删——正撞上别人在写，库可能是半份的。"
+    )
+
+
 @contextmanager
 def write_lock(root: Path):
     """快速失败的本机写锁；崩溃锁不自动删除，以免误破坏活动写入。"""
@@ -950,9 +1098,7 @@ def write_lock(root: Path):
     try:
         descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError as error:
-        raise ValueError(
-            "Data is locked; check the writer before removing a stale lock"
-        ) from error
+        raise ValueError(locked_message(lock)) from error
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             stream.write(f"pid={os.getpid()}\ntime={timestamp()}\n")
@@ -1002,6 +1148,67 @@ def require_state_path(root: Path) -> Path:
             "  先跑一次 intent init，再回来。"
         )
     return path
+
+
+ROOT_HINT = (
+    "  库是一整个目录（data/state.json 都在里面），得找一个能建、也能写的位置。"
+    "换一个路径给 --root；在客户端里配着的，改那个客户端里的 INTENT_HOME"
+    "（它和 --root 说的是同一个库）。"
+)
+
+
+def blocking_file(path: Path) -> Path | None:
+    """路径上已经存在、却不是目录的那一级；都没有就返回 None。
+
+    `mkdir(parents=True)` 撞上「某一级是文件」时，Linux 报 ENOTDIR、Windows 报 EEXIST，
+    同一件事两个平台两句话，所以先自己走一遍上级。
+    """
+    for candidate in [path, *path.parents]:
+        if candidate.exists() and not candidate.is_dir():
+            return candidate
+    return None
+
+
+def root_reason(error: OSError) -> str:
+    """建目录失败的原因是哪一类，用人话说。"""
+    # EPERM / EACCES / EROFS 是一件事：系统不让在这写。ENOSPC 是磁盘满。
+    if error.errno in (1, 13, 30):
+        return "系统没让写"
+    if error.errno == 28:
+        return "磁盘满了"
+    if error.errno == 20:
+        return "路径里有一级是文件，不是目录"
+    return "目录没建成"
+
+
+def ensure_root(path: Path) -> Path:
+    """把 `--root` 指到的位置准备成库目录；建不成时说清是哪一类、该换成什么。
+
+    `--root` 指到一个已经存在的文件时，原来是把 `FileExistsError` 整个抛出去：
+    一屏 Python 回溯，连「它指的是个文件」都看不出来，也没说下一步该干嘛。
+    只读目录、父目录是文件、磁盘满，都是同一类失败，都能说成人话。
+    """
+    if path.exists() and not path.is_dir():
+        raise ValueError(
+            f"建不了库目录：--root 指的 {path} 已经是个文件，不是目录。\n"
+            f"{ROOT_HINT}"
+        )
+    blocking = blocking_file(path)
+    if blocking is not None:
+        raise ValueError(
+            f"建不了库目录：{path}\n"
+            f"  路径里的 {blocking} 是个文件，不是目录（那一截本该是目录）。\n"
+            f"{ROOT_HINT}"
+        )
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        return path.resolve(strict=True)
+    except OSError as error:
+        raise ValueError(
+            f"建不了库目录：{path}\n"
+            f"  {root_reason(error)}（{error.strerror or error}）。\n"
+            f"{ROOT_HINT}"
+        ) from error
 
 
 def load_state(root: Path) -> dict:
@@ -1830,16 +2037,28 @@ def skill_dirs() -> list[Path]:
 
 
 def own_version() -> str:
+    """报手上这份代码的版本，不是这台机器恰好装着的那个 dist。
+
+    先问 importlib.metadata 会在开发机上报旧号：机器上装着 0.6.26、手里跑的是
+    0.7.36 的树，`intent --version` 和 MCP 的 serverInfo 就成了两个版本，
+    而后者正是客户端判断「拿到的是不是旧行为」的依据。
+    装好的 wheel 里包目录旁边没有 version.json，所以真用户那条路一字未变。
+    """
+    candidate = Path(__file__).resolve().parent.parent / "version.json"
+    if candidate.is_file():
+        try:
+            found = read_json(candidate)
+            value = found.get("version") or found.get("skill_version")
+            if value:
+                return value
+        except Exception:
+            pass
     try:
         from importlib.metadata import version
 
         return version("intent-memory")
     except Exception:
-        path = Path(__file__).resolve().parent.parent / "version.json"
-        try:
-            return read_json(path).get("skill_version") or "unknown"
-        except (OSError, ValueError):
-            return "unknown"
+        return "unknown"
 
 
 def skill_version(directory: Path) -> str:
@@ -2060,6 +2279,17 @@ def check(root: Path, repair: bool = False) -> dict:
         "asset_uses": len(catalog["uses"]),
         "repaired": repaired,
     }
+
+
+def root_path(value: str) -> Path:
+    """`--root` 和其它路径参数一样认 `~`。
+
+    0.7.36 里 `--root` 是唯一原样传下去的路径参数：跑 `intent --root "~/.intent-memory" init`
+    会在当前目录下建一个叫 `~` 的文件夹（rc=0、看不出错），而默认 root 走的是家目录，
+    于是紧接着 `intent check` 回「库还没建」。`--report`、`export --output`、`install-skill`
+    和 `INTENT_HOME` 都走 expanduser，这里补上同一个口径。
+    """
+    return Path(value).expanduser()
 
 
 def default_root() -> Path:
@@ -2505,7 +2735,7 @@ def main() -> int:
         return hook_main(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version", version=f"intent-memory {own_version()}")
-    parser.add_argument("--root", type=Path, default=default_root())
+    parser.add_argument("--root", type=root_path, default=default_root())
     commands = parser.add_subparsers(dest="command", required=True)
     def add_command(name: str, line: str):
         # 一句说明同时进 `intent --help` 的清单和 `intent <name> --help` 的开头，
@@ -2527,12 +2757,16 @@ def main() -> int:
     asset_show.add_argument("--id", required=True)
     asset_show.add_argument("--project")
     for command, line in (
-        ("asset-save", "存一份资产，要 --input 与当前 revision"),
-        ("asset-use", "记一次资产被用上，要 --input 与当前 revision"),
+        ("asset-save", "存一份资产，要 --input；并发写才用 --expected-revision"),
+        ("asset-use", "记一次资产被用上，要 --input；并发写才用 --expected-revision"),
     ):
         asset_writer = add_command(command, line)
         asset_writer.add_argument("--input", type=Path, required=True)
-        asset_writer.add_argument("--expected-revision", type=int, required=True)
+        asset_writer.add_argument(
+            "--expected-revision",
+            type=int,
+            help="默认取当前资产 revision，并发写才需要显式传",
+        )
     for command, line in (
         ("init", "建库骨架：只写 data/，不动宿主"),
         ("index", "重建检索索引；索引丢了也能从状态重建"),
@@ -2692,13 +2926,12 @@ def main() -> int:
     args = parser.parse_args()
     # pip 装完第一次跑的时候目录还不存在，建一个空目录再解析，
     # 免得用户先得 mkdir 才能 init。demo 不写库，连目录都不建。
-    if args.command == "demo" or (args.command == "gate" and args.demo):
-        # 这两条都只用自带库，不写库，连目录都不建。
-        root = Path(args.root)
-    else:
-        args.root.mkdir(parents=True, exist_ok=True)
-        root = args.root.resolve(strict=True)
     try:
+        if args.command == "demo" or (args.command == "gate" and args.demo):
+            # 这两条都只用自带库，不写库，连目录都不建。
+            root = Path(args.root)
+        else:
+            root = ensure_root(args.root)
         if args.command == "authorize":
             if args.off:
                 if args.source or args.quote:
