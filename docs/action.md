@@ -106,7 +106,7 @@ Step summary 里永远有一张表：相似度、scope、命中的判断原文�
 
 分工：能被一行正则或策略表达的（`timeout > 8`）写进规则文件，让 CI 直接红；边界是一句话、代码里写不进去的（离线批处理要跑几分钟），用 `intent learn` 连同条件、例外和原话一起进库。判断库这边写一次要过 `authorize`，所以它天生比规则文件难混进猜测。
 
-你手上已经有一条这样的边界？贴出来就行：[`examples/boundaries/`](../examples/boundaries/README.md) 一个 JSON 文件，或者走 [表单](https://github.com/leongaooo/intent-memory/issues/new?template=boundary.yml)；每条都会进 `assess` 的测试语料。
+你手上已经有一条这样的边界？贴出来就行：[`examples/boundaries/`](../examples/boundaries/README.md) 一个 JSON 文件，或者走 [表单](https://github.com/leongaooo/intent-memory/issues/new?template=boundary.yml)；每条都会进 `assess` 的测试语料。自己用，`intent import boundary --input 那条.json` 一条命令就进库，缺理由或缺例外会被整条拒绝。
 
 ## CI 里踩过的坑
 

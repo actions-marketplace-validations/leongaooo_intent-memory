@@ -234,6 +234,16 @@ python -X utf8 evals/memory_bench.py</pre>
 </section>
 
 <section>
+  <h2>边界最容易丢在哪</h2>
+  <p>167 个 500 星以上仓库的 228 个根 <code>AGENTS.md</code> / <code>CLAUDE.md</code>，每个都钉在被读到的那次 commit 上。7079 条规则里，26.2% 写了什么时候适用，<b>只有 3.5% 写了什么时候不适用</b>。带阈值的 173 条里，只有 15 条（8.7%）同时说了那个数什么时候不成立。</p>
+  <p>故意放宽的例外词表比窄词表多出 115 条命中；把它们全当成真例外，比例也只到 5.2%。所以给的是区间——3.5% 到 5.2%——不是一个词表挑出来的点。</p>
+  <p class="note">
+    语料、逐文件计数和抽取口径都在 <code>evals/rules_survey/</code>，按 commit 钉死；这里引用的总数和数据对不上，构建就红。
+    长文见 <a href="./note-rules-that-say-unless.html">每二十八个规则，只有一个写了它什么时候不成立</a>。
+  </p>
+</section>
+
+<section>
   <h2>接入</h2>
   <p><a href="./index.html#install">接入 Codex、Claude Code 或 Cursor →</a></p>
 <pre>git clone https://github.com/leongaooo/intent-memory &amp;&amp; cd intent-memory

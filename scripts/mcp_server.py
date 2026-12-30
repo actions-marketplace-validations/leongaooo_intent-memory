@@ -166,7 +166,7 @@ TOOLS = [
                     "description": "Omit to use the current revision; pass it when you read the store earlier.",
                 },
             },
-            "required": ["statement", "reason", "quote"],
+            "required": ["statement", "reason", "quote", "conditions", "exclusions"],
         },
     },
     {
@@ -271,6 +271,10 @@ def handle_call(root: Path, name: str, args: dict) -> str:
         argv = ["brief", "--query", str(args.get("query", ""))]
         if args.get("project"):
             argv += ["--project", str(args["project"])]
+        else:
+            # 上面说明书承诺过：不给 project 就只读跨项目判断，绝不按服务器
+            # 所在目录猜项目。这条承诺得由 --global 兑现，不能靠碰巧站的目录。
+            argv += ["--global"]
         if args.get("limit"):
             argv += ["--limit", str(int(args["limit"]))]
         if args.get("budget"):
@@ -308,6 +312,14 @@ def current_revision(root: Path) -> int:
     return json.loads(path.read_text(encoding="utf-8-sig"))["revision"]
 
 
+def split_texts(value: object) -> list[str]:
+    """把 MCP 那边传进来的列表收成去空白的文本项；单个字符串也收。"""
+    if value is None:
+        return []
+    items = [value] if isinstance(value, str) else list(value)
+    return [str(item).strip() for item in items if str(item).strip()]
+
+
 def learn_call(root: Path, args: dict) -> dict:
     """把一次 learn 的参数写成临时事件文件，再交给 CLI 的同一条写入路径。"""
     statement = str(args.get("statement") or "").strip()
@@ -315,6 +327,17 @@ def learn_call(root: Path, args: dict) -> dict:
     quote = str(args.get("quote") or "").strip()
     if not (statement and reason and quote):
         raise ValueError("memory_learn needs statement, reason and quote")
+    # 边界只能由人说：缺了就拒，不替用户编一句"明说过的场景"，那等于把假边界写进库。
+    conditions = split_texts(args.get("conditions"))
+    exclusions = split_texts(args.get("exclusions"))
+    if not conditions:
+        raise ValueError(
+            "memory_learn needs conditions: where it applies, at least one non-empty entry"
+        )
+    if not exclusions:
+        raise ValueError(
+            "memory_learn needs exclusions: where it does not apply, at least one non-empty entry"
+        )
     project = args.get("project")
     event = {
         "kind": args.get("kind") or ("project-decision" if project else "preference"),
@@ -322,8 +345,8 @@ def learn_call(root: Path, args: dict) -> dict:
         "scope": "project" if project else "global",
         "statement": statement,
         "reason": reason,
-        "conditions": [str(x) for x in (args.get("conditions") or ["用户明说过的场景"])],
-        "exclusions": [str(x) for x in (args.get("exclusions") or ["用户没有说明的例外"])],
+        "conditions": conditions,
+        "exclusions": exclusions,
         "source": {
             "type": "explicit_user",
             "reference": str(args.get("reference") or "MCP client"),

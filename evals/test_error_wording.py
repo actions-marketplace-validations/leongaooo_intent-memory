@@ -76,6 +76,60 @@ class ErrorWordingTest(unittest.TestCase):
                 self.assertNotIn("Errno", message)
                 self.assertNotIn("\\\\", message)
 
+    def test_export_outside_store_points_at_exports(self) -> None:
+        """导出写到库外，原来回 `'/x.zip' is not in the subpath of '/home'`。"""
+        outside = Path(tempfile.mkdtemp()) / "x.zip"
+        done = run(["export", "--mode", "public", "--out", str(outside)], self.home, self.work)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        message = json.loads(error_text(done))["error"]
+        self.assertIn("exports", message)
+        self.assertNotIn("subpath", message)
+
+    def test_record_input_missing_file_says_which_file(self) -> None:
+        done = run(["record", "--input", str(self.work / "nope.json")], self.home, self.work)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        message = json.loads(error_text(done))["error"]
+        self.assertIn("找不到这个文件", message)
+        self.assertNotIn("Errno", message)
+
+    def test_record_input_bad_json_names_the_line(self) -> None:
+        """坏 JSON 原来回 `Expecting property name enclosed in double quotes: line 1 column 8`。"""
+        broken = self.work / "broken.json"
+        broken.write_text('{"kind": "preference",}', encoding="utf-8")
+        done = run(["record", "--input", str(broken)], self.home, self.work)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        message = json.loads(error_text(done))["error"]
+        self.assertIn("不是合法 JSON", message)
+        self.assertIn("第 1 行", message)
+        self.assertNotIn("Expecting", message)
+
+    def test_record_input_not_an_object_points_at_braces(self) -> None:
+        listed = self.work / "listed.json"
+        listed.write_text("[1, 2]\n", encoding="utf-8")
+        done = run(["record", "--input", str(listed)], self.home, self.work)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        message = json.loads(error_text(done))["error"]
+        self.assertIn("顶层不是对象", message)
+        self.assertNotIn("Expected JSON object", message)
+
+    def test_report_path_through_a_file_says_which_part_blocks_it(self) -> None:
+        """`--report <一个文件>/r.md` 原来回 `[Errno 20] Not a directory`。"""
+        blocked = self.work / "blocked.md"
+        blocked.write_text("not a directory\n", encoding="utf-8")
+        run(["init"], self.home, self.work)
+        for args in (
+            ["gate", "--text", "把接口超时从 5 秒调到 30 秒", "--report", f"{blocked}/r.md"],
+            ["check", "--report", f"{blocked}/r.md"],
+        ):
+            with self.subTest(command=args[0]):
+                done = run(args, self.home, self.work)
+                self.assertEqual(done.returncode, 1, done.stdout)
+                message = json.loads(error_text(done))["error"]
+                self.assertIn("报告写不进这个路径", message)
+                self.assertIn("--report", message)
+                self.assertNotIn("Errno", message)
+                self.assertNotIn("Not a directory", message)
+
 
 class InputFileWordingTest(unittest.TestCase):
     """`--input` 指向的是人手写的文件，读不动时得说清哪个文件、哪一行、怎么办。
@@ -134,7 +188,7 @@ class InputFileWordingTest(unittest.TestCase):
         message = self.error(
             ["learn", "--input", str(path), "--expected-revision", "1"]
         )
-        self.assert_speaks(message, path, "读不到")
+        self.assert_speaks(message, path, "找不到这个文件")
 
     def test_non_utf8_file_says_it_is_an_encoding_problem(self) -> None:
         path = self.work / "gbk.json"

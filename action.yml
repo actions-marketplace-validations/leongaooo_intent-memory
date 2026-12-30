@@ -182,6 +182,15 @@ runs:
             lines += ["", "Fix the code, or review the judgment with the owner — do not merge past it silently."]
         else:
             lines.append("No recorded judgment collides with this proposal.")
+        top = candidates[0] if candidates else {}
+        if top.get("weak_match"):
+            anchor = (top.get("anchors") or ["?"])[0]
+            lines += [
+                "",
+                f"> Weak match: the only shared term is `{anchor}` (similarity {top.get('similarity')}). "
+                "If this change is unrelated to that judgment, record an exception (`intent learn`) "
+                "and the gate stops firing on it.",
+            ]
         lines += [
             "",
             'Reproduce locally, read-only: `intent gate --text "<the line>" --project <project id>`',

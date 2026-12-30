@@ -33,4 +33,12 @@
 
 这些样本会进测试语料：`intent assess` 拿新提案来问的时候，它们决定「这条还成立吗、在这儿成立吗」能不能答对。写得越像真事，越有用。
 
+自己的库想直接用，一条命令就进：
+
+```bash
+intent import boundary --input examples/boundaries/timeout-8s-offline-batch.json
+```
+
+它把 `decision` 当结论、`condition` 当适用条件、`exclusion` 当不适用场景、`quote` 当原话写进去；缺理由或缺例外会整条拒绝，不代填。
+
 统计口径与那份调查在 [`docs/note-rules-that-say-unless.html`](../../docs/note-rules-that-say-unless.html)。
