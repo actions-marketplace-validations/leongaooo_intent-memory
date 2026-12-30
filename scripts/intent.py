@@ -37,6 +37,27 @@ KINDS = {
     "application",
 }
 RULE_KINDS = {"preference", "project-decision", "goal-change"}
+KIND_ORDER = (
+    "project-decision",
+    "preference",
+    "goal-change",
+    "technical-defect",
+    "business-fact",
+    "application",
+)
+
+
+def kind_error(value: object) -> str:
+    """kind 写错时点名能写哪几种，而不是只说一句「未知」。"""
+    return (
+        f"这个 kind 不认识：「{value}」\n"
+        "  能写的只有这几种：" + " / ".join(KIND_ORDER) + "\n"
+        "  「以后都这么办」这类规则，项目内写 project-decision、跨项目写 preference；"
+        "方向变了写 goal-change；记缺陷写 technical-defect；"
+        "记业务事实写 business-fact；记哪条判断真被采用了写 application。\n"
+        '  例：intent learn --kind preference --statement "<判断>" '
+        '--reason "<为什么>" --quote "<本人原话>"'
+    )
 STATUSES = {"active", "candidate", "superseded", "withdrawn"}
 FAILURE_STAGES = {
     "entry",
@@ -188,7 +209,7 @@ def require_id(value: object, name: str) -> None:
 def validate_event(event: dict) -> None:
     """校验可记录事件；语义真实性与使用范围由调用方根据原始对话负责。"""
     if event.get("kind") not in KINDS:
-        raise ValueError("Unknown event kind")
+        raise ValueError(kind_error(event.get("kind")))
     if event.get("operation", "upsert") not in {"upsert", "withdraw"}:
         raise ValueError("Unknown operation")
     if event.get("scope") not in {"global", "project"}:
@@ -243,7 +264,7 @@ def validate_event(event: dict) -> None:
 def validate_query(event: dict) -> None:
     """查重请求只需要一句原话：理由、条件、例外和状态都可以不带。"""
     if event.get("kind") not in KINDS:
-        raise ValueError("Unknown event kind")
+        raise ValueError(kind_error(event.get("kind")))
     if event.get("scope") not in {"global", "project"}:
         raise ValueError("scope must be global or project")
     if event["scope"] == "project":
@@ -3372,7 +3393,12 @@ def main() -> int:
     )
     learner.add_argument("--project")
     learner.add_argument("--scope", choices=("project", "global"), default="project")
-    learner.add_argument("--kind", default="project-decision")
+    learner.add_argument(
+        "--kind",
+        default="project-decision",
+        help="默认按 scope 走：项目内 project-decision，跨项目 preference；可写的共这几种："
+        + " / ".join(KIND_ORDER),
+    )
     learner.add_argument(
         "--reference", help="原话来自哪里，比如「2026-12-26 本机对话」"
     )
