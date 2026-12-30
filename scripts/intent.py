@@ -3205,6 +3205,12 @@ def main() -> int:
     brief.add_argument("--query", default="")
     brief.add_argument("--project")
     brief.add_argument("--workspace")
+    brief.add_argument(
+        "--global",
+        dest="only_global",
+        action="store_true",
+        help="只看跨项目都成立的判断，不按当前目录认项目（宿主集成用）",
+    )
     brief.add_argument("--limit", type=int, choices=range(1, 21), default=5)
     brief.add_argument(
         "--budget", type=int, default=6000, help="紧凑 JSON 字符预算，非 token"
@@ -3486,15 +3492,25 @@ def main() -> int:
             if args.command == "brief":
                 # 站在已登记的仓库里问 brief，就该按这个仓库答；不然项目相关的
                 # 判断一条都不出现，人只会以为库里没东西。--project 明确指名时
-                # 不拿当前目录去冲撞它。
-                project_id = resolve_project(
-                    state,
-                    args.project,
-                    args.workspace if args.workspace else (
-                        None if args.project else os.getcwd()
-                    ),
+                # 不拿当前目录去冲撞它。--global 是显式的「只看跨项目」：宿主按
+                # 自己的说明书只交全局判断时用它，不能替人从目录里猜项目。
+                if args.only_global and (args.project or args.workspace):
+                    raise ValueError(
+                        "--global 与 --project/--workspace 二选一："
+                        "前者只看跨项目判断，后者指名某个项目。"
+                    )
+                project_id = (
+                    None
+                    if args.only_global
+                    else resolve_project(
+                        state,
+                        args.project,
+                        args.workspace if args.workspace else (
+                            None if args.project else os.getcwd()
+                        ),
+                    )
                 )
-                if project_id is None and sys.stderr.isatty():
+                if project_id is None and not args.only_global and sys.stderr.isatty():
                     print(
                         "没认出这个目录属于哪个项目：站到已登记的目录里，或加 "
                         "--project <id>。",
