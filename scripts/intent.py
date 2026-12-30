@@ -2230,16 +2230,49 @@ def learn_from_flags(root: Path, args) -> dict:
             + "。先看一份填满的样子：intent learn --example"
         )
     project_id = args.project
+    where_hint = None
     if args.scope == "project" and not project_id:
-        projects = sorted((load_state(root).get("projects") or {}))
+        state = load_state(root)
+        projects = sorted((state.get("projects") or {}))
         if not projects:
             raise ValueError(
                 "库里还没有项目，先登记一句："
                 "intent project --name <名字> --intent <这个项目要做什么>"
             )
-        if len(projects) > 1:
-            raise ValueError("库里有多个项目，用 --project 指定一个：" + "、".join(projects))
-        project_id = projects[0]
+        # brief / show / gate / hook / import scan 都按当前目录认项目；写入这头
+        # 原来只数库里有几个项目，于是站在自己项目的目录里 learn 也得先猜 --project，
+        # 反过来在没登记过的目录里又会默默记进「库里唯一的那个项目」——写跟读对不上，
+        # 人以为记下了，回到同一个目录 brief 却一条也看不见。
+        try:
+            project_id = resolve_project(state, None, os.getcwd())
+        except ValueError as exc:
+            detail = str(exc).strip()
+            if any("\u4e00" <= ch <= "\u9fff" for ch in detail):
+                # 认目录这层已经把「同时命中哪几个项目、各自绑哪个目录」说清了，
+                # 别再拿一句更短的话盖掉它；只补一句这条决定该记给谁。
+                raise ValueError(
+                    detail + "\n  （这条决定记给谁？加 --project <id> 指定一个："
+                    + "、".join(projects) + "）"
+                ) from exc
+            raise ValueError(
+                "这个目录同时登记给好几个项目，分不清该记给谁；"
+                "加 --project <id> 说清一个：" + "、".join(projects)
+            ) from exc
+        if not project_id:
+            if len(projects) > 1:
+                raise ValueError(
+                    "这个目录没登记到任何项目，库里有多个项目——"
+                    "用 --project 指定一个：" + "、".join(projects)
+                    + "\n  站到已登记的项目目录里，或给项目补上这个目录："
+                    "intent project --id <项目> --name <名字> "
+                    "--intent <这个项目要做什么> --workspace <这个目录>"
+                )
+            project_id = projects[0]
+            where_hint = (
+                f"这条记进了项目 {project_id}（库里只有它），但这个目录没登记给任何项目："
+                f"站在原地跑 intent brief 看不到它，要看就加 --project {project_id}，"
+                "或者先把这个目录绑给它（见 intent project --help）。"
+            )
     revision = args.expected_revision
     if revision is None:
         revision = load_state(root)["revision"]
@@ -2260,6 +2293,10 @@ def learn_from_flags(root: Path, args) -> dict:
     if project_id:
         event["project_id"] = project_id
     result = learn(root, event, revision)
+    if project_id:
+        result["project_id"] = project_id
+    if where_hint:
+        result["note"] = where_hint
     result["next"] = (
         f'intent gate --text "<下一句要改的话>" --project {project_id}'
         if project_id
