@@ -779,6 +779,37 @@ def resolve_project(
     return project_id or next(iter(matches), None)
 
 
+def scan_project(
+    state: dict, sources: list[Path], project: str | None
+) -> tuple[str | None, str]:
+    """扫描出来的规矩记到哪个项目：显式给了就用它，否则按扫到的文件所在目录认。
+
+    `brief`/`hook`/`check` 都认当前目录，`import scan` 原来只认 `--project`，
+    于是站在自己已经登记的仓库里扫 CLAUDE.md，规矩会落成全局——本该只属于
+    这个项目的判断跑到别的项目里去，正是这个库要防的那件事。
+    返回 (项目 id 或 None, 用来判断的那个目录)，调用方据此把「这次落在哪」写给人看。
+    """
+    if project:
+        return resolve_project(state, project, None), ""
+    found: dict[str, str] = {}
+    for source in sources or [Path.cwd()]:
+        base = source if source.is_dir() else source.parent
+        base = str(base.resolve())
+        project_id = resolve_project(state, None, base)
+        if project_id:
+            found.setdefault(project_id, base)
+    if len(found) > 1:
+        names = "、".join(sorted(found))
+        raise ValueError(
+            f"Scanned files belong to several projects ({names}); "
+            "pass --project to say which one this scan is for"
+        )
+    if found:
+        project_id = next(iter(found))
+        return project_id, found[project_id]
+    return None, ""
+
+
 def rule_card(rule: dict) -> dict:
     """摘要保留完整判断、条件和例外；原因及原话通过 show 按需展开。"""
     return {
@@ -1402,6 +1433,70 @@ def importer_tools():
     return module
 
 
+def scan_skip_reason(reason: str) -> str:
+    """跳过原因说成人话；`too_large` 这种内部串直接印出去等于没说。"""
+    if reason == "too_large":
+        return "超过单文件上限"
+    return reason
+
+
+def scan_skip_note(result: dict) -> str:
+    """扫描里没读到的部分单独说一句：路径没找到、文件被跳过，都要点名。"""
+    parts = []
+    if result.get("missing"):
+        parts.append("没找到：" + "、".join(result["missing"]))
+    skipped = [
+        f"{item['path']}（{scan_skip_reason(item['skipped'])}）"
+        for item in result.get("files", [])
+        if item.get("skipped")
+    ]
+    if skipped:
+        parts.append("没扫成：" + "、".join(skipped))
+    return "；".join(parts) + "。" if parts else ""
+
+
+def scan_empty_advice(tools, sources: list[Path], result: dict) -> str:
+    """一条候选都没有时，说清到底卡在哪一步。
+
+    把「文件没找到」「目录里没有可扫的文件名」「文件被跳过」混成一句
+    「没认出可沉淀的句子」，人就会照那句话去改写自己的规则文件——改一百遍
+    也不会变绿，因为那几份文件从头到尾没被读过。
+    """
+    where = "、".join(str(path) for path in sources[:3])
+    files = result.get("files", [])
+    scanned = [item for item in files if "candidates" in item]
+    if not files:
+        if result.get("missing"):
+            return (
+                f"这些路径没找到：{'、'.join(result['missing'])}。相对路径按当前目录算，"
+                "确认真实位置再扫；--from 也可以直接给一个文件或一个目录。"
+            )
+        names = "、".join(tools.DEFAULT_NAMES)
+        dirs = "、".join(tools.DEFAULT_DIRS)
+        return (
+            f"没找到能扫的规则文件：{where} 里只认 {names} 这几个文件名，"
+            f"以及 {dirs} 目录下的 .md/.mdc/.txt。"
+            "用 --from 指定具体文件，或把规则放进上面这些文件名之一。"
+        )
+    if not scanned:
+        detail = "、".join(
+            f"{item['path']}（{scan_skip_reason(item['skipped'])}）"
+            for item in files
+            if item.get("skipped")
+        )
+        return (
+            f"这些文件一个都没扫成：{detail}。拆小超限的文件再扫，"
+            "或直接 intent record --input 手写一条。"
+        )
+    note = scan_skip_note(result)
+    return (
+        "这次没认出可沉淀的句子：扫描只认明确的规则表述"
+        "（如「以后…」「一律…」「不要…」），说明文和清单不算。"
+        "换一份文件用 --from 重扫，或直接 intent record --input 手写一条。"
+        + (f"（{note.rstrip('。')}）" if note else "")
+    )
+
+
 def import_scan(
     root: Path,
     sources: list[Path],
@@ -1423,7 +1518,7 @@ def import_scan(
             f"这个目录还没有判断库（{root}）：扫描要拿库里的判断查重。"
             "先 intent init 建库，或把 --root 指到你已经有的那个库。"
         ) from None
-    project_id = resolve_project(state, project, None)
+    project_id, scope_basis = scan_project(state, sources, project)
     scope = "project" if project_id else "global"
     result = tools.scan_paths(sources or [Path.cwd()], Path.cwd())
     active = [
@@ -1459,14 +1554,27 @@ def import_scan(
         "逐条决定 accept，并补 reason / conditions / exclusions；"
         "原文只有结论时这三项只能由人给，编出来的理由比没有理由更危险。"
     )
-    if not result["candidates"]:
-        # 一条都没认出来时说清是「文件里没有」而不是「工具坏了」：能认的是
-        # 明确的规则表述，散文和清单本来就不算。
-        advice = (
-            "这次没认出可沉淀的句子：扫描只认明确的规则表述"
-            "（如「以后…」「一律…」「不要…」），说明文和清单不算。"
-            "换一份文件用 --from 重扫，或直接 intent record --input 手写一条。"
+    if project_id and scope_basis:
+        # 落点是人最容易被忽略的一步：扫完只看到一串句子，apply 之后才发现记到了全局。
+        landing = f"这次扫到的句子会记到项目 {project_id}（按 {scope_basis} 认出来的）。"
+    elif project_id:
+        landing = f"这次扫到的句子会记到项目 {project_id}。"
+    else:
+        landing = (
+            "这次扫到的句子会记到全局：扫到的文件不在任何已登记的工作区里，"
+            "apply 后对所有项目都生效。"
         )
+    if not result["candidates"]:
+        # 一条都没认出来时说清卡在哪一步：文件没找到、目录里没有可扫的文件名、
+        # 文件被跳过，都不等于「你的规则不算规矩」。没有可记的东西时不说落点，
+        # 免得人以为已经记进去了。
+        advice = scan_empty_advice(tools, sources or [Path.cwd()], result)
+    else:
+        # 有候选就把「这次会记到哪」放在最前：扫完只看到一串句子，
+        # apply 之后才发现记到全局，是这一步最容易踩的坑。
+        advice = landing + advice
+        if result["missing"] or any(item.get("skipped") for item in result["files"]):
+            advice = scan_skip_note(result) + advice
     if not result["candidates"]:
         # 一条都没认出来就没什么可改的：说清是文件里没有，也不必落一份空候选。
         result["next"] = advice
