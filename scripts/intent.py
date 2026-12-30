@@ -2236,6 +2236,17 @@ def gate_summary(result: dict) -> str:
             "",
             "Fix the code, or review the judgment with the owner — do not merge past it silently.",
         ]
+        top = result.get("top") or {}
+        if top.get("weak_match"):
+            # CI 里被红的人只会看这一屏。只靠一个词的红要说清依据，
+            # 并给出消掉它的那条路，否则第一个真人会认为工具在乱挡。
+            anchor = (top.get("anchors") or ["?"])[0]
+            lines += [
+                "",
+                f"> Weak match: the only shared term is `{anchor}` "
+                f"(similarity {top.get('similarity')}). If this change is unrelated to that "
+                "judgment, record an exception (`intent learn`) and the gate stops firing on it.",
+            ]
     else:
         lines.append("No recorded judgment collides with this proposal.")
     line = gate_cli_line(result)

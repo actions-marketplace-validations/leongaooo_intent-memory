@@ -48,6 +48,28 @@ class BoundarySampleTest(unittest.TestCase):
         for phrase in ("一个 PR 只加一个 JSON 文件", "note-rules-that-say-unless.html", "exclusion"):
             self.assertIn(phrase, readme, phrase)
 
+    def test_a_sample_maps_onto_a_stored_judgment(self):
+        """The README promises every sample becomes test material for `assess`.
+
+        That promise is only true if the seven fields are exactly what the store
+        holds once flattened. The two shipped samples are the demo store's own
+        judgments, so the mapping is checked against real state, not asserted.
+        """
+        state_path = os.path.join(HERE, os.pardir, "examples", "demo-store", "data", "state.json")
+        with open(state_path, encoding="utf-8") as handle:
+            rules = json.load(handle)["rules"]
+        by_statement = {rule["statement"]: rule for rule in rules}
+        shipped = ("timeout-8s-offline-batch.json", "page-size-50-export.json")
+        for name in shipped:
+            with open(os.path.join(SAMPLES, name), encoding="utf-8") as handle:
+                sample = json.load(handle)
+            self.assertIn(sample["decision"], by_statement, f"{name} not in the demo store")
+            rule = by_statement[sample["decision"]]
+            self.assertIn(sample["condition"], rule["conditions"], name)
+            self.assertIn(sample["exclusion"], rule["exclusions"], name)
+            self.assertIn(sample["reason"], rule["reason"], name)
+            self.assertEqual(sample["quote"], rule["source"]["quote"], name)
+
 
 if __name__ == "__main__":
     unittest.main()

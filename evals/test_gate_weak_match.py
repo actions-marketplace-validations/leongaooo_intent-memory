@@ -77,6 +77,43 @@ class WeakMatchTest(unittest.TestCase):
         self.assertTrue(rows[0].get("weak_match"))
         self.assertFalse(rows[1].get("weak_match"))
 
+    def test_ci_summary_explains_a_weak_red(self) -> None:
+        """CI 里被红的人只看 step summary 那一屏，那里必须能看出红得弱。"""
+        result = {
+            "project_id": "bench",
+            "demo": False,
+            "text": "给 method 页补一段索引流程的说明",
+            "next_action": "review_existing",
+            "rows": [
+                {
+                    "id": "version-mismatch-stated",
+                    "statement": "版本不一致要显式写在 method 页",
+                    "scope": "project",
+                    "similarity": 0.033,
+                    "anchors": ["method"],
+                    "weak_match": True,
+                }
+            ],
+            "top": {
+                "id": "version-mismatch-stated",
+                "statement": "版本不一致要显式写在 method 页",
+                "scope": "project",
+                "similarity": 0.033,
+                "anchors": ["method"],
+                "weak_match": True,
+            },
+        }
+        summary = intent.gate_summary(result)
+        self.assertIn("Weak match", summary)
+        self.assertIn("`method`", summary)
+        self.assertIn("exception", summary)
+
+    def test_action_yml_prints_the_same_line(self) -> None:
+        """action 自己拼 summary（不走 gate_summary），两处口径要一起改。"""
+        text = (ROOT / "action.yml").read_text(encoding="utf-8")
+        self.assertIn("weak_match", text)
+        self.assertIn("Weak match", text)
+
 
 if __name__ == "__main__":
     unittest.main()

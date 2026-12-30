@@ -240,6 +240,17 @@ python -X utf8 evals/memory_bench.py</pre>
 </section>
 
 <section>
+  <h2>Where the boundary goes missing</h2>
+  <p>228 root <code>AGENTS.md</code> / <code>CLAUDE.md</code> files from 167 repositories with 500+ stars, each pinned to the commit it was read at. Of 7,079 rules, 26.2% name the condition they apply in and <b>3.5% name the case where they stop applying</b>. Of the 173 rules that carry a threshold, 15 (8.7%) also say when that threshold does not hold.</p>
+  <p>A deliberately wider exception vocabulary adds 115 hits the narrow one missed; counting all of them as real puts the share at 5.2%. So the claim is a range — 3.5% to 5.2% — rather than a single point picked by one word list.</p>
+  <p class="note">
+    Corpus, per-file counts and the extraction are in <code>evals/rules_survey/</code>, pinned by commit;
+    a test fails the build if the totals quoted here drift. Written up in
+    <a href="./note-rules-that-say-unless.en.html">One rule in twenty-eight says where it stops holding</a>.
+  </p>
+</section>
+
+<section>
   <h2>Install</h2>
   <p><a href="./en.html#install">Connect Codex, Claude Code or Cursor →</a></p>
 <pre>git clone https://github.com/leongaooo/intent-memory &amp;&amp; cd intent-memory
