@@ -786,7 +786,25 @@ def resolve_project(
             except ValueError:
                 continue
     if len(matches) > 1 or (project_id and matches and project_id not in matches):
-        raise ValueError("Ambiguous workspace/project mapping; confirm identity")
+        # 只说 Ambiguous 等于把球踢回给人：不说同时命中哪几个、各自绑的哪个目录、
+        # 下一步写什么。目录重叠多半是「先登记了父目录，又登记了子目录」。
+        rows = "\n".join(
+            f"  - 「{pid}」（{state['projects'][pid].get('name') or pid}）"
+            f" → {'、'.join(state['projects'][pid]['workspaces'])}"
+            for pid in sorted(matches)
+        )
+        if project_id and matches and project_id not in matches:
+            head = (
+                f"你说的项目「{project_id}」跟这个目录对不上："
+                f"这个目录登记在下面 {len(matches)} 个项目下"
+            )
+        else:
+            head = f"这个目录同时登记在 {len(matches)} 个项目下，我不替你挑"
+        raise ValueError(
+            f"{head}：\n{rows}\n"
+            "  要指定就加 --project <id>；或者把父目录那个项目的 --workspace "
+            "收窄到它自己的目录，别罩住子目录。"
+        )
     return project_id or next(iter(matches), None)
 
 
