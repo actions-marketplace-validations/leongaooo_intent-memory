@@ -365,7 +365,8 @@ def plan_event(state: dict, event: dict) -> dict:
             f"  {registered_projects_line(state)}\n"
             f"  要登记：`intent project --id {event['project_id']} --name <名字> "
             "--intent <这个项目要做什么> --workspace <目录>`\n"
-            "  本该全局的就改：scope 写 global、去掉 project_id。"
+            "  本该全局的就改：scope 写 global、去掉 project_id。\n"
+            "  照 templates/ 里的样例跑时，example-product 是占位，换成你自己项目的 id。"
         )
     result = deepcopy(state)
     operation = event.get("operation", "upsert")
