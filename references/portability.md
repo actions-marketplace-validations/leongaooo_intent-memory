@@ -8,6 +8,8 @@ export --mode public 只选择 SKILL.md、README.md、version.json、references/
 
 公共包没有学习授权、个人模型、项目路径或真实日志。接收者运行 init 后默认关闭学习，由新用户明确授权。白名单降低误带 data 的风险，无法代替对公开规则/模板内容的人工隐私审查。生成 ZIP 不触发上传或发布。
 
+白名单只挑公开文件，缺的那几样会被静默跳过——pip 装出来的环境本来就凑不齐（README.md 只在仓库里、evals/test_*.py 不随包发）。manifest.json 的 missing 会点名少了哪些固定文件、整个目录一个文件都没进包时写成目录名（如 references/）；导出仍成功但包变瘦时，返回里多一句 note，指两条出路：在仓库克隆里导，或先 intent install-skill 一份再导。
+
 ## 私人迁移包
 
 export --mode private 在公共包基础上带 data，保留本人的模型、原始事件与授权。仅适用于同一用户指定的私人迁移，不作为他人用户的默认授权。解压到一个新的目录，避免覆盖现有 data；重新绑定平台入口和项目 workspaces。
