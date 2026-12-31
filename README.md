@@ -226,7 +226,7 @@ intent learn --statement "The order list shows 50 rows per page" \
   --reference "2026-12-25 conversation" --quote "keep the order list at 50"
 ```
 
-`--when` and `--except` repeat. Leave out the reason, a condition, an exception or the quote and it names the missing piece and stops — filling those in for you would be making the decision for you. When it lands, it prints the next command, with the project id already in it.
+`--when` and `--except` repeat. Leave out the reason, a condition, an exception or the quote and it names the missing piece and stops — filling those in for you would be making the decision for you. **An empty list does not count as filled in**: even a rule with no conditions needs its scope and its non-applicable cases written down, or it gets executed as a bare order. `import apply` names the gap in each candidate separately (including "empty list is not the same as not filled in"), writes nothing, and leaves the store untouched. When it lands, it prints the next command, with the project id already in it.
 
 ## In CI: stop the PR that quietly reverts a settled call
 
@@ -244,7 +244,7 @@ The step summary always shows a table — similarity, scope, the recorded judgme
 
 A repo that has not committed a store yet is not a failure: the step reports `no_store` and passes, so adding the gate to a fresh repo costs nothing. Use `fail-on: strict` if a missing store should fail instead.
 
-`v0` is a moving pointer, moved by the release workflow on every tag. Pin `@v0.7.35` or a commit SHA where the check guards something you cannot re-review.
+`v0` is a moving pointer, moved by the release workflow on every tag. Pin `@v0.7.37` or a commit SHA where the check guards something you cannot re-review.
 
 A deliberate collision is the fastest demo: `root: demo` plus `text: 订单列表每页 20 条，和系统默认保持一致` goes red against the demo's “50 per page” rule — the demo's project id is picked up from the store, so those two inputs are all you need. Details and the honest limits: [docs/action.md](docs/action.md).
 
