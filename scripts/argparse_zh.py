@@ -22,6 +22,35 @@ REQUIRED_PREFIX = "the following arguments are required:"
 # 「收一句话」的参数名：`gate` 是 `--text`，`search` / `brief` 是 `--query`。
 SENTENCE_FLAGS = ("--text", "--query")
 
+# 只敲了 `intent` 时先点这三条：建库 → 体检 → 打开写入，正好是第一次用的顺序。
+# `evals/test_argparse_bare_command.py` 会拿真 `-h` 核对这三个名字还在，改名即红。
+STARTER_COMMANDS = ("init", "check", "authorize")
+
+# 不带路径分隔符、但后缀一看就是文件的词（`CLAUDE.md`、`判断.json`）。判断
+# 「像不像路径」不能只靠「此刻这个文件正好在 cwd 里」——人在别的目录敲、或者
+# 文件名打错大小写，那种写法同样该被认出来。
+FILE_SUFFIXES = (
+    ".md",
+    ".mdc",
+    ".txt",
+    ".json",
+    ".jsonl",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".py",
+    ".js",
+    ".ts",
+    ".rst",
+    ".csv",
+    ".cfg",
+    ".ini",
+    ".xml",
+)
+
+# 没有后缀、但 `import scan` 自己就按名字认的那几个文件。
+BARE_FILE_NAMES = (".cursorrules",)
+
 _TYPE_LABELS = {"int": "整数", "float": "小数"}
 
 # 顺序有意义：先认最具体的句式，最后的兜底只加参数名，不动原句。
@@ -116,6 +145,29 @@ def looks_like_path(token: str) -> bool:
         return False
 
 
+def looks_like_file_name(token: str) -> bool:
+    """不带分隔符的裸文件名（`CLAUDE.md`、`判断.json`、`.cursorrules`）。
+
+    `looks_like_path` 认三种，其中「当前目录下真存在」是最不稳的一条：人从别的
+    目录敲、或者文件名大小写跟仓库里的不一致，同一个 `CLAUDE.md` 就忽然不算
+    路径了，报错退回光秃秃的「不认识的参数：CLAUDE.md」。所以后缀一看是文件的
+    词单独认一遍，不看此刻文件在不在。
+
+    只认常见文本后缀 + `import scan` 自己按名字认的那几个：`v0.7.37`、`1.5`
+    这类不是文件，别误判。
+    """
+    if not token or token.startswith("-"):
+        return False
+    if os.sep in token or "/" in token or (os.altsep and os.altsep in token):
+        return False
+    if token.lower() in BARE_FILE_NAMES:
+        return True
+    name = Path(token)
+    if not name.stem:
+        return False
+    return name.suffix.lower() in FILE_SUFFIXES
+
+
 def repeated_flag_sentence(paths: Sequence[str], flag: str) -> str:
     """`--from A B` 这种「一个参数想接两个值」的一句中文。
 
@@ -168,6 +220,26 @@ def unrecognized_text_sentence(words: Sequence[str], flag: str) -> str:
         f"{head}；这条命令收一句话的是 {flag}，整句用引号括起来再给，"
         f'例如 {flag} "<那句话>"。'
     )
+
+
+def missing_command_sentence(prefix: str, names: Sequence[str]) -> str:
+    """只敲了一条命令、没挑下一条时的一句中文（`intent` / `intent import`）。
+
+    argparse 对子命令那一格只报「缺必填参数：command」——`command` 是它给这一格
+    起的内部名字，不是一个能敲的东西。刚装完第一次敲 `intent` 看到的正是这句，
+    等于没说。该说的是「后面要跟一条子命令」，并把起步那几条（或这一组里的
+    全部几条）点出来。
+    """
+    if len(names) <= 4:
+        picks = list(names)
+        head = f"没说做什么：{prefix} 后面要跟其中一条："
+        tail = f"；各自要什么参数用 {prefix} -h 看"
+    else:
+        picks = [name for name in STARTER_COMMANDS if name in names] or list(names)[:3]
+        head = f"没说做什么：{prefix} 后面要跟一条子命令，起步最常用的三条是："
+        tail = f"；其余 {len(names) - len(picks)} 条用 {prefix} -h 看"
+    listed = "、".join(f"{prefix} {name}" for name in picks)
+    return f"{head}{listed}{tail}。"
 
 
 def stray_option_sentence(flag: str, owners: Sequence[str], file_flag: str | None) -> str:
@@ -392,6 +464,24 @@ class ChineseArgumentParser(argparse.ArgumentParser):
                     names.append(option)
         return names[0] if len(names) == 1 else None
 
+    def _missing_subcommand(self, missing: Sequence[str]) -> str | None:
+        """「缺必填参数」说的就是「没挑子命令」时，返回一句指路的正文。
+
+        argparse 给子命令那一格起名 `command` / `import_command`，报错就变成
+        「缺必填参数：command」——可它不是一个能敲的参数，人看到的是「缺一个叫
+        command 的东西」。只敲 `intent` 或 `intent import` 时正是这一句。
+        """
+        parser = self._command_parsers()[-1]
+        for action in parser._actions:
+            if not isinstance(action, argparse._SubParsersAction):
+                continue
+            if action.dest not in missing:
+                continue
+            label = _command_label(parser, str(self._root_parser().prog))
+            prefix = "intent" if label == "整条命令" else f"intent {label}"
+            return missing_command_sentence(prefix, [str(name) for name in action.choices])
+        return None
+
     def explain(self, message: str) -> str:
         """报错正文：先翻译，再按「空字符串 / 多给的路径 / 别处来的参数」补一句。"""
         text = str(message)
@@ -402,16 +492,28 @@ class ChineseArgumentParser(argparse.ArgumentParser):
             if not tail:
                 return empty_token_sentence(positions)
             paths = [token for token in tail.split() if looks_like_path(token)]
+            names = [
+                token
+                for token in tail.split()
+                if looks_like_path(token) or looks_like_file_name(token)
+            ]
             flags = self._append_options_used()
-            if len(paths) == len(tail.split()) and len(flags) == 1:
-                hint = repeated_flag_sentence(paths, flags[0])
+            if len(names) == len(tail.split()) and len(flags) == 1:
+                hint = repeated_flag_sentence(names, flags[0])
                 body = f"{body}（{hint}）"
-            elif paths and len(paths) == len(tail.split()) and not flags:
+            elif names and len(names) == len(tail.split()) and not flags:
                 # 一个 `--from` 都没写、直接把路径甩给命令：argparse 只当「不认识的
-                # 参数」，人以为文件名写错，其实是该写成 `--from <路径>`。
+                # 参数」，人以为文件名写错，其实是该写成 `--from <路径>`。裸文件名
+                # （`CLAUDE.md`）也算——它在别的目录里敲时同样不是「不存在的词」。
                 flag = self._path_flag()
                 if flag:
-                    body = f"{body}（{unrecognized_path_sentence(paths, flag)}）"
+                    body = f"{body}（{unrecognized_path_sentence(names, flag)}）"
+                elif not paths:
+                    # 全是裸文件名、可这条命令压根不收路径（`gate README.md`）：
+                    # 仍按「一句话」说，别把这条命令没有的参数说出来。
+                    sentence = self._sentence_flag()
+                    if sentence:
+                        body = f"{body}（{unrecognized_text_sentence(names, sentence)}）"
             elif not paths and not flags:
                 # 把一整句话直接甩给 `gate` / `search` / `brief`：这三条的本职就是
                 # 收一句话，argparse 却只当「不认识的参数」。
@@ -420,13 +522,20 @@ class ChineseArgumentParser(argparse.ArgumentParser):
                 if words and flag:
                     body = f"{body}（{unrecognized_text_sentence(words, flag)}）"
         if text.startswith(REQUIRED_PREFIX):
-            stray = self._stray_options()
-            if len(stray) == 1:
-                seen = self._option_owners().get(stray[0], {})
-                owners = [name for name, required in seen.items() if required] or list(seen)
-                if owners:
-                    hint = stray_option_sentence(stray[0], owners, self._required_file_flag())
-                    body = f"{body}（{hint}）"
+            missing = [name.strip() for name in text[len(REQUIRED_PREFIX):].split(",")]
+            pointed = self._missing_subcommand(missing)
+            if pointed:
+                # 「缺必填参数：command」里的 command 不是参数，是子命令那一格：
+                # 这句换成「后面要跟一条子命令」，并把该敲的几条点出来。
+                body = pointed
+            else:
+                stray = self._stray_options()
+                if len(stray) == 1:
+                    seen = self._option_owners().get(stray[0], {})
+                    owners = [name for name, required in seen.items() if required] or list(seen)
+                    if owners:
+                        hint = stray_option_sentence(stray[0], owners, self._required_file_flag())
+                        body = f"{body}（{hint}）"
         if positions:
             spots = "、".join(f"第 {index + 1}" for index in positions)
             return f"{body}（这行命令里{spots}个参数是空字符串，也可能就是它）"
