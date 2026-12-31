@@ -1,3 +1,5 @@
+<p align="center"><img src="https://leongaooo.github.io/intent-memory/brand/intent-memory-256.png" width="80" height="80" alt="intent-memory：一颗种子顶出两片叶，星轨绕着它转"></p>
+
 # intent-memory
 
 [![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-leongaooo-intent-memory-61577ed2/badge.svg)](https://www.tensorblock.co/mcp/servers/github-leongaooo-intent-memory-61577ed2)
