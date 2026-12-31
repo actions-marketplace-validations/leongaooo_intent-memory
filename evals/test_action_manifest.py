@@ -87,6 +87,14 @@ class ActionManifestTest(unittest.TestCase):
                 self.assertEqual(found.group(0)[1:], f"v{version}",
                                  f"{path.name} 让人钉 {found.group(0)}，但仓库已经是 {version}")
 
+    def test_check_sample_shows_the_current_version(self):
+        """`intent check` 的样例输出写「X.Y.Z（本机 X.Y.Z）」，既不是 `@vX.Y.Z` 也不是 `intent-memory@vX.Y.Z`，上面两条守卫都看不见它，最容易掉队。"""
+        version = re.search(r'^version = "([^"]+)"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.M).group(1)
+        for path in DOCS_WITH_REF:
+            for found in re.finditer(r"（本机 (\d+\.\d+\.\d+)）", path.read_text(encoding="utf-8")):
+                self.assertEqual(found.group(1), version,
+                                 f"{path.name} 的 check 样例写「本机 {found.group(1)}」，仓库已经是 {version}")
+
     def test_the_release_job_moves_the_major_pointer(self):
         workflow = (ROOT / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
         self.assertIn("Move the major version pointer", workflow)
