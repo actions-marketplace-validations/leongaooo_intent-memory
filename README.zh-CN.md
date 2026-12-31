@@ -148,7 +148,7 @@ intent check
 库   通过    214 条，revision 281
 项目  通过    checkout → /path/to/repo
 钩子  通过    能输出 10 行判断
-技能  通过    ~/.agents/skills/intent-memory，0.7.35（本机 0.7.35）
+技能  通过    ~/.agents/skills/intent-memory，0.7.37（本机 0.7.37）
 结论  可用：库、项目、钩子都通了
 下一步  让它在 PR 上拦一次：intent check --workflow
 ```
