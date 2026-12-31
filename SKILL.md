@@ -38,7 +38,7 @@ intent import apply --input import.json --expected-revision REVISION
 
 首次写入先读 `references/learning-policy.md`，用 `intent authorize --source ... --quote "..."` 打开授权（缺一项即拒）。授权只覆盖本技能 data 内的记录与判断维护，不覆盖程序、宿主规则、其他技能、平台个人记忆和外发。
 
-- 按 `templates/feedback.json` 保留必要原话、来源、场景、原因、条件和例外；过滤敏感信息。
+- 按 `templates/feedback.json` 保留必要原话、来源、场景、原因、条件和例外；过滤敏感信息。模板里是占位样例：`example-product`、`e-example-rule` 要换成自己 `intent project --id ...` 登记过的项目 id 和库里真有的判断 id，原样跑会回「库里没登记这个项目」。
 - 明确反馈立即用于当前任务；推测和未确认提案留 candidate；原因未知写 unknown，不编。
 - `learn` 在单锁内记录并提交，相同输入可重试恢复；语义相似仍要人判断。
 - 同义判断引用原 ID；`supersedes`/`withdraw` 保留历史；项目例外不撤销 global。
