@@ -4,7 +4,7 @@
 
 ## 公共包
 
-export --mode public 只选择 SKILL.md、README.md、version.json、references/*.md、templates/*.json、scripts/*.py、evals/evals.json 、evals/test_intent.py 、evals/test_capabilities.py、evals/simulation_lab.py 和 evals/independent_lab.py。拒绝符号链接与重解析路径，禁止通过链接夹带其他文件。模板与公开验证文件只放合成数据，不能后来把真实用户案例写入公共白名单文件。
+export --mode public 只选择 SKILL.md、README.md、version.json、references/*.md、templates/*.json、scripts/*.py、evals/evals.json 、evals/test_intent.py 、evals/test_capabilities.py、evals/simulation_lab.py、evals/independent_lab.py 和 evals/paired_lab.py。拒绝符号链接与重解析路径，禁止通过链接夹带其他文件。模板与公开验证文件只放合成数据，不能后来把真实用户案例写入公共白名单文件。
 
 公共包没有学习授权、个人模型、项目路径或真实日志。接收者运行 init 后默认关闭学习，由新用户明确授权。白名单降低误带 data 的风险，无法代替对公开规则/模板内容的人工隐私审查。生成 ZIP 不触发上传或发布。
 
