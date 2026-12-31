@@ -178,9 +178,17 @@ def _scope(value: dict, projects: dict | None) -> None:
         return
     _identifier(value.get("project_id"), "project_id")
     if projects is not None and value["project_id"] not in projects:
+        registered = sorted(projects)
+        if registered:
+            shown_list = "、".join(registered[:8])
+            more = "（共 %d 个，用 intent project 看全）" % len(registered) if len(registered) > 8 else ""
+            hint = f"现在已登记的是：{shown_list}{more}；换一个，或先用 intent project 登记新的。"
+        else:
+            hint = "库里还没有登记任何项目，先跑 intent project 建一个。"
         raise ValueError(
             f"这个项目 id 在库里找不到：「{shown(value.get('project_id'))}」。"
             "scope 是 project 时，project_id 必须是已经登记过的项目 id（登记用 intent project）。"
+            + hint
         )
 
 
