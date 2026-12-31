@@ -1799,6 +1799,13 @@ class IntentTests(unittest.TestCase):
         self.assertEqual(intent.workflow_yaml(""), intent.WORKFLOW_TEMPLATE)
         self.assertIn("          project: orders", intent.workflow_yaml("orders"))
 
+    def test_workflow_text_always_names_a_project(self) -> None:
+        """打给人存的那份片段里，project 行不许缺：没有项目就显式写 default。"""
+        self.assertIn("          project: default", intent.workflow_text(None))
+        self.assertNotIn("__PROJECT__", intent.workflow_text(None))
+        self.assertIn("          project: orders", intent.workflow_text("orders"))
+        self.assertEqual(intent.workflow_text("orders"), intent.workflow_yaml("orders"))
+
     def test_init_points_at_the_rules_the_repo_already_has(self) -> None:
         plain = Path(self.temporary.name) / "plain"
         plain.mkdir()
