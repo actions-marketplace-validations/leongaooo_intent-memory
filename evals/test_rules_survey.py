@@ -83,6 +83,37 @@ class RulesSurveyTest(unittest.TestCase):
         for field in ("条件：", "例外：", "因为："):
             self.assertIn(field, section)
 
+    def test_history_numbers_are_pinned_to_the_data(self):
+        """The follow-up measurement (when did each clause first appear) is data, not prose."""
+        payload = load("history.json")
+        rows = payload["rows"]
+        self.assertEqual(len(rows), len(self.corpus))
+        usable = [row for row in rows if not row.get("error") and not row.get("single_version")]
+        self.assertEqual(len(usable), 218)
+        self.assertEqual(sum(1 for row in rows if row.get("error")), 10)
+        summary = payload["summary"]
+        self.assertEqual(summary["exception"]["head"], 242)
+        self.assertEqual(summary["exception"]["at_first"], 40)
+        self.assertEqual(summary["exception"]["late"], 202)
+        self.assertEqual(summary["condition"]["head"], 1742)
+        self.assertEqual(summary["condition"]["at_first"], 494)
+        self.assertEqual(summary["condition"]["late"], 1248)
+        self.assertEqual(
+            sum(1 for row in usable if row["exception"]["head"] and not row["exception"]["at_first"]),
+            54,
+        )
+        for unit in ("exception", "condition"):
+            item = summary[unit]
+            self.assertEqual(item["at_first"] + item["late"], item["head"], unit)
+
+    def test_the_readme_quotes_the_history_numbers(self):
+        with open(os.path.join(SURVEY, "README.md"), encoding="utf-8") as handle:
+            text = handle.read().replace(",", "")
+        for phrase in ("242", "40 (16.5%)", "202 (83.5%)", "199 days",
+                       "1 742", "494 (28.4%)", "1 248 (71.6%)", "218 of the 228 files",
+                       "54 files"):
+            self.assertIn(phrase, text, phrase)
+
     # --- 数字在哪里被引用，就在哪里钉住 -------------------------------------
     #
     # 上面那条只盯 README.md。可这两页笔记在结尾都写着「任何一处引用的总数和
