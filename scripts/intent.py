@@ -3473,6 +3473,17 @@ def workflow_yaml(project_id: str | None = None) -> str:
     return WORKFLOW_TEMPLATE.replace(anchor, f"{line}\n{anchor}", 1)
 
 
+def workflow_text(project_id: str | None) -> str:
+    """`check --workflow` 打给人看的那份：project 行始终写出来。
+
+    `workflow_yaml()` 在没给项目时不留这一行，片段里就只剩 `root` / `text` / `fail-on`，
+    人存下来以为「即用」，第一次开 PR 却红在 `Unknown project`（action 的默认值是
+    `default`，而 `intent project` 建的项目从不叫这个名）。这里没有项目时显式写
+    `project: default`，让「到底按哪个项目算」在文件里看得见。
+    """
+    return workflow_yaml(project_id or "default")
+
+
 def format_integration(report: dict) -> str:
     marks = {True: "通过", False: "失败", None: "不适用"}
     usable = report["verdict"].startswith("可用")
@@ -4826,7 +4837,7 @@ def main() -> int:
                 if args.workflow:
                     if usable:
                         print("\n存到 .github/workflows/intent-gate.yml：\n")
-                        print(workflow_yaml(report.get("project_id")), end="")
+                        print(workflow_text(report.get("project_id")), end="")
                     else:
                         print("\n先把上面哪行没通修通，再回来拿这份 workflow。")
                 return 0 if usable else 1
