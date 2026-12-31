@@ -187,6 +187,15 @@ class CapabilityTests(unittest.TestCase):
         )
         self.assertEqual(len(inspection["assets"]), 3)
 
+    def test_unknown_project_error_names_what_is_registered(self) -> None:
+        self.add()
+        with self.assertRaises(ValueError) as caught:
+            self.add(project_id="unknown")
+        message = str(caught.exception)
+        self.assertIn("「unknown」", message)
+        for project_id in sorted(PROJECTS):
+            self.assertIn(project_id, message)
+
     def test_unknown_project_and_active_without_evidence_fail(self) -> None:
         for changes in ({"project_id": "unknown"}, {"evidence": []}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
