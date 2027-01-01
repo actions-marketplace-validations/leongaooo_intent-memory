@@ -1461,6 +1461,58 @@ def revision_conflict_message(current: int, expected: int, retry: str) -> str:
     )
 
 
+def numbered_problems(lead: str, problems: list[str]) -> str:
+    """同一门槛上有多件事说错时，按 ①②③ 排在一条报错里，让人一趟改完。
+
+    为啥要抽出来：`learn` 与 `apply` 都会撞到「好几件事同时不对」，
+    分开各写一遍编号排版，迟早两边不一致（一条用①、一条用1.）。
+    """
+    numbered = "\n".join(
+        "  " + "①②③④⑤"[index - 1] + text.replace("\n", "\n    ")
+        for index, text in enumerate(problems, 1)
+    )
+    return lead + "\n" + numbered
+
+
+def inbox_event_ids(root: Path, applied: set[str] | None = None) -> list[str]:
+    """收件箱里还等着 apply 的事件 id：`apply` 找不到 id 时点名用，省得人去猜抄错哪个字。
+
+    `applied` 传进来就滤掉已应用的：收件箱里的文件 apply 之后不会删，
+    连「已经应用过的」一起点名，人会拿着一个再 apply 一遍、只换来 already_applied。
+    """
+    inbox = safe_path(root, root / "data/inbox")
+    if not inbox.is_dir():
+        return []
+    ids = sorted(path.stem for path in inbox.glob("*.json"))
+    if applied is None:
+        return ids
+    return [item for item in ids if item not in applied]
+
+
+def missing_event_message(event_id: str, known: list[str]) -> str:
+    """`apply --event` 指了一个收件箱里没有的 id：说清给的是哪个、现有的是哪些、下一步敲什么。
+
+    为啥要有这句：`apply` 原先直接去读 `data/inbox/<id>.json`，读不到就落进
+    「找不到这个文件：D:\\…\\data\\inbox\\xxx.json 确认路径写对了；库还没建的话，
+    先跑一次 intent init」——人给的是 id 不是路径，库也就建好了，这两条都指错方向。
+    """
+    head = (
+        f"收件箱里没有事件「{event_id}」：apply 只认已经收进收件箱的事件 id，"
+        "不按文件路径找，也不会替你新建。"
+    )
+    if known:
+        shown = "、".join(f"「{item}」" for item in known[:3])
+        more = f" 等 {len(known)} 个" if len(known) > 3 else ""
+        tail = f"\n  现在还没 apply 的有：{shown}{more}"
+    else:
+        tail = "\n  现在没有等着 apply 的事件（收件箱是空的，或里面的都已经应用过）"
+    return (
+        head + tail
+        + "\n  收一份：`intent record --input <事件 JSON>`（模板：`intent record --example`），"
+        "命令会把 event_id 打出来，再拿它 apply"
+    )
+
+
 def filename_mismatch_message(filename: str, inside: object, want: str) -> str:
     """事件文件名与里面写的 event_id 对不上：报出两边真值，给两条改法。"""
     return (
@@ -2039,12 +2091,27 @@ def apply(root: Path, event_id: str, expected_revision: int) -> dict:
         state = load_state(root)
         if event_id in state["applied_events"]:
             return {"revision": state["revision"], "already_applied": True}
+        path = safe_path(root, root / "data/inbox" / f"{event_id}.json")
+        problems: list[str] = []
+        if not path.exists():
+            # 先看事件在不在：库里没有这个 id 时，版本那句「你那一步没落库，事件还留在
+            # inbox 里，不用重敲内容」就是假的（压根没有这个事件）。
+            problems.append(missing_event_message(
+                event_id, inbox_event_ids(root, set(state["applied_events"]))
+            ))
         if state["revision"] != expected_revision:
-            raise ValueError(revision_conflict_message(
+            problems.append(revision_conflict_message(
                 state["revision"], expected_revision,
                 "重跑 intent brief 看最新 revision，再带新的 --expected-revision 重做这次 apply",
             ))
-        event = read_json(safe_path(root, root / "data/inbox" / f"{event_id}.json"))
+        if len(problems) == 1:
+            raise ValueError(problems[0])
+        if problems:
+            # id 抄错和版本过时同时撞上时一次说全：改对 id 之后还得再撞一次版本，等于两轮。
+            raise ValueError(numbered_problems(
+                f"apply 这一步现在有 {len(problems)} 件事要说清，一次说全：", problems
+            ))
+        event = read_json(path)
         if event.get("event_id") != event_id:
             raise ValueError(filename_mismatch_message(event_id + ".json", event.get("event_id"), event_id))
         validate_feedback_sources(root, event)
@@ -2844,7 +2911,8 @@ def learn_from_flags(root: Path, args) -> dict:
     是这条规矩能不能在别处被误用的关键，替人补上就等于替人做决定。
 
     项目缺失和字段缺失一起说完：两个门槛都在同一条命令行上，先让人补参数、
-    补完再告诉他库里还没项目，等于同一个坑让人撞两次。
+    补完再告诉他库里还没项目，等于同一个坑让人撞两次。kind 写错也一样——
+    它要到 validate_event() 才校验，不提到同一条报错里就同样要撞两次。
 
     --scope global 不给 --kind 时按 preference 记：全局判断本来就不该是
     project-decision，拿默认值去撞 scope 校验只会回一句英文把人挡在门外。
@@ -2913,21 +2981,32 @@ def learn_from_flags(root: Path, args) -> dict:
             "。空列表不算填了：无条件规则也要写清适用范围（--when）和不适用场景（--except），"
             "这两样正是别人会不会误用这条判断的关键"
         )
-    if missing and project_gap:
-        raise ValueError(
-            "learn 这一步现在缺两件事，一次说全：\n"
-            "  ①" + project_gap + "\n"
-            "  ②" + "、".join(missing) + hint
-            + "。先看一份填满的样子：intent learn --example"
-        )
-    if missing:
-        raise ValueError(
-            "learn 缺这些字段，不代填：" + "、".join(missing) + hint
-            + "。先看一份填满的样子：intent learn --example"
-        )
-    if project_gap:
-        raise ValueError(project_gap)
     kind = getattr(args, "kind", None)
+    kind_gap = ""
+    if kind and kind not in KINDS:
+        # kind 写错时别让它被「缺字段」那句先盖住：人补齐 --when/--except 再跑一遍，
+        # 才被告知这个 kind 根本不存在——同一个门槛让人撞两次。
+        kind_gap = kind_error(kind)
+    problems = []
+    if kind_gap:
+        problems.append(kind_gap)
+    missing_text = ""
+    if missing:
+        missing_text = (
+            "缺这些字段，不代填：" + "、".join(missing) + hint
+            + "。先看一份填满的样子：intent learn --example"
+        )
+        problems.append(missing_text)
+    if project_gap:
+        problems.append(project_gap)
+    if len(problems) == 1 and missing_text and not kind_gap:
+        raise ValueError("learn " + missing_text)
+    if len(problems) == 1:
+        raise ValueError(problems[0])
+    if problems:
+        raise ValueError(numbered_problems(
+            f"learn 这一步现在有 {len(problems)} 件事要说清，一次说全：", problems
+        ))
     kind_from_scope = False
     if not kind:
         kind = "preference" if args.scope == "global" else "project-decision"
@@ -3201,6 +3280,13 @@ def missing_whitelist(files: dict[str, bytes]) -> list[str]:
 
 
 def export_bundle(root: Path, mode: str, output: Path) -> dict:
+    if str(output).strip() in {"", "."}:
+        # `--output ""` 会被 argparse 转成 `.`，照着「现在给的是」印出来就是库目录本身，
+        # 看上去像是人真给了一个目录 —— 其实他什么都没填。
+        raise ValueError(
+            "导出包要写成一个文件名，--output 现在是空的：\n"
+            "  例：intent export --mode public --output exports/intent-memory.zip"
+        )
     raw = output if output.is_absolute() else root / output
     try:
         # 用解析过的路径判越界：`../x.md` 字面上还挂在库下面，
