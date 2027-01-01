@@ -2,25 +2,31 @@
 
 # intent-memory
 
-[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-leongaooo-intent-memory-61577ed2/badge.svg)](https://www.tensorblock.co/mcp/servers/github-leongaooo-intent-memory-61577ed2)
-
-[![ci](https://github.com/leongaooo/intent-memory/actions/workflows/ci.yml/badge.svg)](https://github.com/leongaooo/intent-memory/actions/workflows/ci.yml) [![GitHub Marketplace](https://img.shields.io/badge/marketplace-judgment%20gate-8957e5)](https://github.com/marketplace/actions/intent-memory-judgment-gate) [![PyPI](https://img.shields.io/pypi/v/intent-memory.svg)](https://pypi.org/project/intent-memory/) [![PyPI downloads](https://img.shields.io/pypi/dm/intent-memory.svg)](https://pypi.org/project/intent-memory/) [![intent-memory MCP server](https://glama.ai/mcp/servers/leongaooo/intent-memory/badges/score.svg)](https://glama.ai/mcp/servers/leongaooo/intent-memory) [![Intent Memory on mcp.tc](https://mcp.tc/i/intent-memory/badge.svg)](https://mcp.tc/i/intent-memory) [![Python](https://img.shields.io/pypi/pyversions/intent-memory.svg)](https://pypi.org/project/intent-memory/)
+[![ci](https://github.com/leongaooo/intent-memory/actions/workflows/ci.yml/badge.svg)](https://github.com/leongaooo/intent-memory/actions/workflows/ci.yml) [![PyPI](https://img.shields.io/pypi/v/intent-memory.svg)](https://pypi.org/project/intent-memory/) [![GitHub Marketplace](https://img.shields.io/badge/marketplace-judgment%20gate-8957e5)](https://github.com/marketplace/actions/intent-memory-judgment-gate) [![Python](https://img.shields.io/pypi/pyversions/intent-memory.svg)](https://pypi.org/project/intent-memory/)
 
 **它记得你的代码，却不记得你当初为什么这么定。**
 
-intent-memory 把规则、理由、例外和本人原话存进本地库，动手之前先查一遍——查不到就什么都不返回，而不是给一个自信的错误答案。只用标准库，不联网，约 4,200 行 Python。[English](README.md)
+一条判断存成四样：规则、理由、适用范围、什么时候不适用；放在本地文件里，动手之前先查一遍——查不到就什么都不返回，而不是给一个自信的错误答案。只用标准库，不联网，约 4,200 行 Python。[English](README.md)
 
-同一个库也能让 PR 变红。下面是它自己仓库里的一次真实运行（[actions/runs/51740775137](https://github.com/leongaooo/intent-memory-gate-demo/actions/runs/51740775137)）：一个 job 撞上已记录的判断、红了；另一个没有可撞的、通过。不用安装、不用服务、不用 token。
+十秒钟，不用建库，不用密钥：
 
-<img src="https://leongaooo.github.io/intent-memory/gate-red-run.png" alt="GitHub Actions 运行摘要：collision summary 显示 intent-memory review_existing，相似度 0.333，撞上「订单列表默认每页 50 条」；fresh summary 显示 record_new_evidence" width="696">
+```bash
+pipx run --spec intent-memory intent gate --demo
+```
 
-`pipx run --spec intent-memory intent demo`：四条命令，只读。上面那段录了 12 秒。
-
-**手上正有一句话要改？** `pipx run --spec intent-memory intent gate --demo --text "订单列表每页 20 条"` 一行告诉你它会不会让你的 PR 变红、撞上哪条已经定过的事——和 CI 走同一条路，只读，不用先建库。
+一行告诉你：手上要改的那句话会不会撞上已经定过的事、撞上哪一条、相似度多少。只读；加 `--text "你自己的句子"` 就查你自己的措辞，而不是内置的那句。
 
 <img src="https://leongaooo.github.io/intent-memory/gate-local-run.png" alt="intent gate 的终端输出：review_existing，撞上 订单列表默认每页 50 条，相似度 0.455" width="700">
 
-![终端里的四条命令：新库拒绝写入，本人用自己的话授权，写进 8 秒上限和离线例外，最后一次提问带回了那条例外](https://leongaooo.github.io/intent-memory/demo-after-install.gif)
+**[运行只读示例](https://leongaooo.github.io/intent-memory/)** · **[接入我的项目](https://leongaooo.github.io/intent-memory/#install)** · [照抄五分钟](docs/quickstart-5min.md) · [想知道为什么](https://leongaooo.github.io/intent-memory/note-memory-of-judgement.html)
+
+## 同一个库也能让 PR 变红
+
+下面是它自己仓库里的一次真实运行（[actions/runs/51740775137](https://github.com/leongaooo/intent-memory-gate-demo/actions/runs/51740775137)）：一个 job 撞上已记录的判断、红了；另一个没有可撞的、通过。不用安装、不用服务、不用 token。
+
+<img src="https://leongaooo.github.io/intent-memory/gate-red-run.png" alt="GitHub Actions 运行摘要：collision summary 显示 intent-memory review_existing，相似度 0.333，撞上「订单列表默认每页 50 条」；fresh summary 显示 record_new_evidence" width="696">
+
+## 一个例子说清它值多少
 
 在线下单最多等 8 秒。夜间对账要跑两分钟，也得停吗？
 
@@ -32,17 +38,15 @@ intent-memory 把规则、理由、例外和本人原话存进本地库，动手
 
 ![官网首屏：深空星图背景，三档开关分别对应无记忆、只记规则、完整判断](https://leongaooo.github.io/intent-memory/hero-zh.png)
 
-**[运行只读示例](https://leongaooo.github.io/intent-memory/)** · **[接入我的项目](https://leongaooo.github.io/intent-memory/#install)** · [中文体验 · 选个岗位](https://leongaooo.github.io/intent-memory/playground.html) · [English · 六道测试题](https://leongaooo.github.io/intent-memory/en/playground.html)
-
-已安装 Python 3.10+ 和 pipx 时，也可以在终端运行内置示例。它不会连接客户端或写入你的判断库。
+`pipx run --spec intent-memory intent demo`：四条命令，只读；下面这段录了 12 秒。已装 Python 3.10+ 和 pipx 时可以直接跑，不会连接客户端，也不会写入你的判断库。
 
 ```bash
 pipx run --spec intent-memory intent demo
 ```
 
-按客户端选择接入指南（英文），建议先在临时目录验证。[Codex](examples/codex/) · [Claude Code](examples/claude-code/) · [Cursor](examples/cursor/)
+![终端里的四条命令：新库拒绝写入，本人用自己的话授权，写进 8 秒上限和离线例外，最后一次提问带回了那条例外](https://leongaooo.github.io/intent-memory/demo-after-install.gif)
 
-首次在终端运行会多打一行仓库地址，`INTENT_NO_TIPS=1` 可关掉。
+按客户端选择接入指南（英文），建议先在临时目录验证。[Codex](examples/codex/) · [Claude Code](examples/claude-code/) · [Cursor](examples/cursor/) 首次在终端运行会多打一行仓库地址，`INTENT_NO_TIPS=1` 可关掉。
 
 CLI 和 MCP 共用同一个 `INTENT_HOME`（默认 `~/.intent-memory`）。新库默认禁止学习，经 `authorize --source … --quote …` 同意后开启；`authorize --off` 关闭写入并保留历史。
 
@@ -50,7 +54,9 @@ CLI 和 MCP 共用同一个 `INTENT_HOME`（默认 `~/.intent-memory`）。新�
 
 [20 项检查 × 5 个种子](https://leongaooo.github.io/intent-memory/evidence.html)用合成数据，演示分钟数是估算。[客户端实测](docs/product-iteration.md#client-checks)覆盖 Claude Code、Codex CLI 新会话主动查询；Cursor CLI 已连通并列五个工具，桌面端与模型查询尚未验证。
 
-[三种结局，页面上走一遍](https://leongaooo.github.io/intent-memory/playground.html) · [Glama 收录页](https://glama.ai/mcp/servers/leongaooo/intent-memory)
+[三种结局，页面上走一遍](https://leongaooo.github.io/intent-memory/playground.html) · [中文体验 · 选个岗位](https://leongaooo.github.io/intent-memory/playground.html) · [English · 六道测试题](https://leongaooo.github.io/intent-memory/en/playground.html) · [Glama 收录页](https://glama.ai/mcp/servers/leongaooo/intent-memory) · [TensorBlock](https://www.tensorblock.co/mcp/servers/github-leongaooo-intent-memory-61577ed2) · [mcp.tc](https://mcp.tc/i/intent-memory)
+
+中文体验页用预算好的 `assess` 结果，英文测试体验按脚本展示；预估返工时间不代表实测收益。
 
 **想知道为什么，读长文。** [它不缺聪明，缺的是记性](https://leongaooo.github.io/intent-memory/note-memory-of-judgement.html)：分页被改回 20 的那次，和我自己写错的三条后果句。
 

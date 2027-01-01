@@ -4,25 +4,31 @@
 
 <!-- mcp-name: io.github.leongaooo/intent-memory -->
 
-[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-leongaooo-intent-memory-61577ed2/badge.svg)](https://www.tensorblock.co/mcp/servers/github-leongaooo-intent-memory-61577ed2)
-
-[![ci](https://github.com/leongaooo/intent-memory/actions/workflows/ci.yml/badge.svg)](https://github.com/leongaooo/intent-memory/actions/workflows/ci.yml) [![GitHub Marketplace](https://img.shields.io/badge/marketplace-judgment%20gate-8957e5)](https://github.com/marketplace/actions/intent-memory-judgment-gate) [![PyPI](https://img.shields.io/pypi/v/intent-memory.svg)](https://pypi.org/project/intent-memory/) [![PyPI downloads](https://img.shields.io/pypi/dm/intent-memory.svg)](https://pypi.org/project/intent-memory/) [![intent-memory MCP server](https://glama.ai/mcp/servers/leongaooo/intent-memory/badges/score.svg)](https://glama.ai/mcp/servers/leongaooo/intent-memory) [![Intent Memory on mcp.tc](https://mcp.tc/i/intent-memory/badge.svg)](https://mcp.tc/i/intent-memory) [![Python](https://img.shields.io/pypi/pyversions/intent-memory.svg)](https://pypi.org/project/intent-memory/)
+[![ci](https://github.com/leongaooo/intent-memory/actions/workflows/ci.yml/badge.svg)](https://github.com/leongaooo/intent-memory/actions/workflows/ci.yml) [![PyPI](https://img.shields.io/pypi/v/intent-memory.svg)](https://pypi.org/project/intent-memory/) [![GitHub Marketplace](https://img.shields.io/badge/marketplace-judgment%20gate-8957e5)](https://github.com/marketplace/actions/intent-memory-judgment-gate) [![Python](https://img.shields.io/pypi/pyversions/intent-memory.svg)](https://pypi.org/project/intent-memory/)
 
 **Your agent remembers your code. It forgets why you decided it.**
 
-intent-memory keeps the rule, its reason, the exception, and the person's own words in a local store the agent queries before it acts — or returns nothing, instead of a confident wrong answer. Standard library only, no network, ~4,200 lines of Python. [简体中文](README.zh-CN.md)
+A decision is stored with its reason, its scope and where it stops applying, in a local file the agent queries before it acts — or gets nothing back, instead of a confident wrong answer. Standard library only, no network, ~4,200 lines of Python. [简体中文](README.zh-CN.md)
 
-The same store can fail a pull request. Below is a real run in a repo of its own ([actions/runs/51740775137](https://github.com/leongaooo/intent-memory-gate-demo/actions/runs/51740775137)): one job hits a recorded judgment and goes red, the other has nothing to collide with and passes. No install, no service, no token.
+Ten seconds, no store to build, no key:
 
-<img src="https://leongaooo.github.io/intent-memory/gate-red-run.png" alt="GitHub Actions run summary: collision summary shows intent-memory review_existing with similarity 0.333 against the recorded judgment 订单列表默认每页 50 条; fresh summary shows record_new_evidence" width="696">
+```bash
+pipx run --spec intent-memory intent gate --demo
+```
 
-`pipx run --spec intent-memory intent demo` runs four commands, read-only. The recording above is 12 seconds.
-
-**Have a sentence you are about to change?** `pipx run --spec intent-memory intent gate --demo` answers in one line whether it would fail your PR, and which recorded judgment it hit — same path as the action, read-only, no store to build. Add `--text "your sentence"` to check your own wording instead of the bundled one.
+One line back: whether the sentence you are about to change would collide with a recorded judgment, which one, and how similar. Read-only — add `--text "your sentence"` to check your own wording instead of the bundled one.
 
 <img src="https://leongaooo.github.io/intent-memory/gate-local-run.png" alt="Terminal output of intent gate: review_existing, hits 订单列表默认每页 50 条, similarity 0.455" width="700">
 
-![Four commands in a terminal: a fresh store refuses to write, one command authorizes writing with the person's own words, one stores the 8-second limit with its offline exception, and the last question returns that exception](https://leongaooo.github.io/intent-memory/demo-after-install.gif)
+**[Run the read-only example](https://leongaooo.github.io/intent-memory/en.html)** · **[Set up my project](https://leongaooo.github.io/intent-memory/en.html#install)** · [Why it exists](https://leongaooo.github.io/intent-memory/note-memory-of-judgement.en.html) · For agents: [llms.txt](https://leongaooo.github.io/intent-memory/llms.txt) · [facts.json](https://leongaooo.github.io/intent-memory/facts.json)
+
+## The same store fails a pull request
+
+A real run in a repo of its own ([actions/runs/51740775137](https://github.com/leongaooo/intent-memory-gate-demo/actions/runs/51740775137)): one job hits a recorded judgment and goes red, the other has nothing to collide with and passes. No install, no service, no token.
+
+<img src="https://leongaooo.github.io/intent-memory/gate-red-run.png" alt="GitHub Actions run summary: collision summary shows intent-memory review_existing with similarity 0.333 against the recorded judgment 订单列表默认每页 50 条; fresh summary shows record_new_evidence" width="696">
+
+## What it is worth in one example
 
 Online checkout has an eight-second limit. What happens to a nightly reconciliation job that takes two minutes?
 
@@ -34,23 +40,23 @@ Online checkout has an eight-second limit. What happens to a nightly reconciliat
 
 ![The intent-memory site: a deep-space star-map, and a three-way toggle between no memory, rule only and full context](https://leongaooo.github.io/intent-memory/hero-en.png)
 
-**[Run the read-only example](https://leongaooo.github.io/intent-memory/en.html)** · **[Set up my project](https://leongaooo.github.io/intent-memory/en.html#install)** · [Six QA tasks (English)](https://leongaooo.github.io/intent-memory/en/playground.html) · [Eleven roles (中文)](https://leongaooo.github.io/intent-memory/playground.html)
-
-With Python 3.10+ and pipx, try the bundled examples without connecting a client or writing to your store.
+`pipx run --spec intent-memory intent demo` runs four commands, read-only; the recording below is 12 seconds. With Python 3.10+ and pipx, try it without connecting a client or writing to your store.
 
 ```bash
 pipx run --spec intent-memory intent demo
 ```
 
-Choose a guide for a disposable test or your own project. [Codex](examples/codex/) · [Claude Code](examples/claude-code/) · [Cursor](examples/cursor/)
+![Four commands in a terminal: a fresh store refuses to write, one command authorizes writing with the person's own words, one stores the 8-second limit with its offline exception, and the last question returns that exception](https://leongaooo.github.io/intent-memory/demo-after-install.gif)
 
-The first terminal run prints one line pointing at this repo; `INTENT_NO_TIPS=1` turns it off.
+Choose a guide for a disposable test or your own project. [Codex](examples/codex/) · [Claude Code](examples/claude-code/) · [Cursor](examples/cursor/) The first terminal run prints one line pointing at this repo; `INTENT_NO_TIPS=1` turns it off.
 
 CLI and MCP share one `INTENT_HOME` (default `~/.intent-memory`). A fresh store blocks learning until you consent with `authorize --source … --quote …`; `authorize --off` stops writes and keeps history.
 
 The [20 checks × 5 seeds](https://leongaooo.github.io/intent-memory/evidence.en.html) use synthetic data; demo minutes are estimates. [Client checks (中文)](docs/product-iteration.md#client-checks) cover unprompted retrieval in Claude Code and Codex CLI; Cursor CLI connected and listed five tools, desktop and model retrieval still untested.
 
-[Watch the three outcomes](https://leongaooo.github.io/intent-memory/playground.html) · [Smithery configuration](smithery.yaml) · [Glama listing](https://glama.ai/mcp/servers/leongaooo/intent-memory) · For agents: [llms.txt](https://leongaooo.github.io/intent-memory/llms.txt) · [facts.json](https://leongaooo.github.io/intent-memory/facts.json)
+[Watch the three outcomes](https://leongaooo.github.io/intent-memory/playground.html) · [Six QA tasks (English)](https://leongaooo.github.io/intent-memory/en/playground.html) · [Eleven roles (中文)](https://leongaooo.github.io/intent-memory/playground.html) · [Smithery configuration](smithery.yaml) · [Glama listing](https://glama.ai/mcp/servers/leongaooo/intent-memory) · [TensorBlock](https://www.tensorblock.co/mcp/servers/github-leongaooo-intent-memory-61577ed2) · [mcp.tc](https://mcp.tc/i/intent-memory) · [PyPI downloads](https://pypi.org/project/intent-memory/)
+
+(The [Chinese playground](https://leongaooo.github.io/intent-memory/playground.html) uses precomputed `assess` results; the [English QA walkthrough](https://leongaooo.github.io/intent-memory/en/playground.html) is scripted.)
 
 **Want the why first?** [The essay](https://leongaooo.github.io/intent-memory/note-memory-of-judgement.en.html): the day a page size got reverted to 20, and three things I wrote wrong before this made sense. [中文版](https://leongaooo.github.io/intent-memory/note-memory-of-judgement.html).
 
@@ -64,8 +70,6 @@ python3 -X utf8 scripts/intent.py --root examples/demo-store assess --input exam
 It returns one stored line — `接口超时不能超过 8 秒`, `similarity 0.267`, with its offline-batch exclusion attached. `examples/demo-store/` ships read-only with three synthetic judgments.
 
 Every candidate carries `matched_in`: `statement`, `reason`, `condition`, or `exception`. A sentence can reach a rule through its recorded exception even when it shares no word with the rule itself; one shared whole word is still required, so unrelated tasks return `candidates: []`.
-
-The [Chinese playground](https://leongaooo.github.io/intent-memory/playground.html) uses precomputed `assess` results; the [English QA walkthrough](https://leongaooo.github.io/intent-memory/en/playground.html) is scripted.
 
 **Adding your own job takes one file.** Four of the eleven presets came from other people (QA, legal, AI product intern, data analyst, each merged with the author's name on the commit). Start from the skeleton, fill it in, run the check — it runs a real `assess` per task and names the ones that miss:
 
