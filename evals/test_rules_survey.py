@@ -114,6 +114,52 @@ class RulesSurveyTest(unittest.TestCase):
                        "54 files"):
             self.assertIn(phrase, text, phrase)
 
+    def test_the_two_note_pages_quote_the_history_numbers(self):
+        """两页笔记新加的「边界后补」一节，数字也得钉在 history.json 上。"""
+        payload = load("history.json")
+        summary = payload["summary"]
+        rows = payload["rows"]
+        usable = [row for row in rows if not row.get("error") and not row.get("single_version")]
+        all_late = sum(
+            1 for row in usable if row["exception"]["head"] and not row["exception"]["at_first"]
+        )
+
+        def share(unit, key):
+            return 100.0 * summary[unit][key] / summary[unit]["head"]
+
+        pages = {
+            "note-rules-that-say-unless.html": "%d 个文件",
+            "note-rules-that-say-unless.en.html": "%d files",
+        }
+        for name, usable_phrase in pages.items():
+            with open(os.path.join(HERE, os.pardir, "docs", name), encoding="utf-8") as handle:
+                page = handle.read()
+            flat = (page.replace(",", "").replace(" ", "").replace("\u00a0", "")
+                    .replace("（", "(").replace("）", ")"))
+            self.assertIn(usable_phrase % len(usable), page.replace("\u00a0", " "),
+                          "%s 里历史可用文件数（%d）跟 history.json 不一致" % (name, len(usable)))
+            for unit in ("exception", "condition"):
+                self.assertIn("%d" % summary[unit]["head"], flat,
+                              "%s/%s head 总数" % (name, unit))
+                for key in ("at_first", "late"):
+                    self.assertRegex(
+                        flat,
+                        r"%d条?\(%.1f%%\)" % (summary[unit][key], share(unit, key)),
+                        "%s/%s/%s 的条数与占比" % (name, unit, key),
+                    )
+                self.assertIn(
+                    "%d" % round(summary[unit]["late_median_days"]),
+                    flat,
+                    "%s/%s 的滞后中位数" % (name, unit),
+                )
+            self.assertRegex(flat, r"54(个文件|files)?", "%s 里「全部例外都后补」的文件数" % name)
+            self.assertTrue(
+                "%d" % all_late in flat or "Fifty-four" in page,
+                "%s 里「全部例外都后补」应为 %d 个文件" % (name, all_late),
+            )
+            self.assertIn("%d" % summary["exception"]["dropped"], flat,
+                          "%s 里「首版有、head 没有」的例外条数" % name)
+
     # --- 数字在哪里被引用，就在哪里钉住 -------------------------------------
     #
     # 上面那条只盯 README.md。可这两页笔记在结尾都写着「任何一处引用的总数和
